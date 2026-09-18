@@ -1,0 +1,50 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+__pycache__/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# IDEs and editors
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+*.iml
+*.iws
+*.ipr
+
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+
+# Windows Desktop build artifacts
+windows/flutter/ephemeral/
+*.vcxproj.user
+*.vcxproj.user.*
+x64/
+Debug/
+Release/
+
+# Android build artifacts
+android/local.properties
+android/.gradle/
+android/app/build/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Local session databases and exports
+*.sqlite
+*.sqlite3
+*.db
+/exports/
+/output/
+/scratch/
