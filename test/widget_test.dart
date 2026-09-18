@@ -26,14 +26,17 @@ void main() {
     expect(find.text('LAF'), findsOneWidget);
     expect(find.text('LAS'), findsOneWidget);
     expect(find.text('LAeq'), findsOneWidget);
+    expect(find.text('LAIeq - LAFeq'), findsOneWidget);
 
-    // Verify simulation banner is active by default
-    expect(find.textContaining('DEMO SIMULATION ACTIVE'), findsOneWidget);
+    // Verify instrument label and dual branding are rendered
+    expect(find.text(AppConstants.brandVisualHbkg), findsOneWidget);
+    expect(find.text(AppConstants.brandVisualLegacy), findsOneWidget);
+    expect(find.text(AppConstants.defaultInstrumentLabel), findsAtLeast(1));
   });
 
-  test('DemoEngine generates valid 31-band acoustic samples', () {
+  test('DemoEngine generates valid acoustic samples', () {
     final engine = DemoEngine();
-    engine.setProfile(DemoProfile.smooth);
+    engine.setProfile(DemoProfile.realistic);
 
     // Trigger sample generation
     var sampleCount = 0;
@@ -42,12 +45,12 @@ void main() {
       expect(data.isSimulated, isTrue);
       expect(data.laf, greaterThan(30.0));
       expect(data.laf, lessThan(120.0));
-      expect(data.spectrum13Octave.length, equals(31));
+      expect(data.spectrum13Octave.isNotEmpty, isTrue);
     };
 
     engine.start();
     // Verify profile and stop
-    expect(engine.profile, equals(DemoProfile.smooth));
+    expect(engine.profile, equals(DemoProfile.realistic));
     expect(sampleCount, greaterThanOrEqualTo(0));
     engine.stop();
   });

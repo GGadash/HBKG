@@ -13,6 +13,11 @@ class AppConstants {
   // Target Instruments
   static const String primaryInstrument = 'HBK 2255';
   static const String compatibilityInstrument = 'B&K 2245';
+  static const String defaultInstrumentLabel = 'HBK 2255 / B&K 2245';
+
+  // Sponsor & Support Links
+  static const String sponsorUrlMain = 'https://ko-fi.com/gadash';
+  static const String sponsorUrlProject = 'https://ko-fi.com/s/06caf1c2f0';
 
   // Default network hints (strictly fallback/hints, never hardcoded)
   static const String defaultHintIp = '192.168.137.178';
@@ -28,22 +33,27 @@ enum SafetyLevel {
   level1ReadOnly,
 
   /// Level 2: Reversible/safe write (e.g. Start/Pause measurement, marker).
-  /// Single confirmation or quick action.
   level2SafeWrite,
 
-  /// Level 3: Consequential or disruptive changes (e.g. settings change, reset, file download/overwrite).
-  /// Double confirmation required.
+  /// Level 3: Consequential changes (e.g. settings change, file download).
   level3Consequential,
-
-  /// Level 4: Dangerous, system-level, calibration, or irreversible actions (factory reset, firmware, mass delete).
-  /// Blocked remotely or triple-confirmed with explicit redirection to physical SLM.
-  level4CriticalBlocked,
 }
 
 enum DemoProfile {
   smooth,
   realistic,
   eventBased,
+}
+
+enum FrequencyMode {
+  /// 1 Hz to 20 kHz (44 bands)
+  infraSound,
+
+  /// 6.3 Hz to 20 kHz (36 bands) - Default
+  extended,
+
+  /// 12.5 Hz to 20 kHz (33 bands)
+  normal,
 }
 
 enum ThemeSelection {

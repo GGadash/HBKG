@@ -18,10 +18,6 @@ class SafetyInterlock {
 
       case SafetyLevel.level3Consequential:
         return await _showDoubleConfirmation(context, actionName, description);
-
-      case SafetyLevel.level4CriticalBlocked:
-        await _showBlockedCriticalDialog(context, actionName, description);
-        return false;
     }
   }
 
@@ -111,29 +107,5 @@ class SafetyInterlock {
     );
 
     return step2 ?? false;
-  }
-
-  static Future<void> _showBlockedCriticalDialog(
-      BuildContext context, String action, String desc) async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.block, color: Color(0xFFFF5252)),
-            const SizedBox(width: 8),
-            const Text('Remote Action Blocked (Level 4)'),
-          ],
-        ),
-        content: Text(
-            'Action: "$action"\n\n$desc\n\nFor safety and acoustic compliance, critical system-level and calibration changes cannot be performed remotely via HBKG.\n\nPlease perform this operation directly on the physical sound level meter.'),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Understood'),
-          ),
-        ],
-      ),
-    );
   }
 }

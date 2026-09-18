@@ -142,13 +142,14 @@ class SettingsScreen extends StatelessWidget {
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Time Weighting'),
-                      subtitle: const Text('Detector exponential time constant'),
+                      subtitle: const Text('Detector exponential time constant (Fast / Slow / Impulse)'),
                       trailing: DropdownButton<String>(
                         value: 'Fast (125 ms)',
                         underline: const SizedBox(),
                         items: const [
                           DropdownMenuItem(value: 'Fast (125 ms)', child: Text('Fast (125 ms)')),
                           DropdownMenuItem(value: 'Slow (1000 ms)', child: Text('Slow (1000 ms)')),
+                          DropdownMenuItem(value: 'Impulse (35 ms)', child: Text('Impulse (35 ms)')),
                         ],
                         onChanged: (val) async {
                           final approved = await SafetyInterlock.confirmAction(
@@ -163,26 +164,6 @@ class SettingsScreen extends StatelessWidget {
                             );
                           }
                         },
-                      ),
-                    ),
-
-                    const Divider(),
-
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Reset Instrument to Factory Defaults'),
-                      subtitle: const Text('Irreversible Level 4 action'),
-                      trailing: FilledButton(
-                        style: FilledButton.styleFrom(backgroundColor: HbkgColors.redOverload),
-                        onPressed: () async {
-                          await SafetyInterlock.confirmAction(
-                            context: context,
-                            actionName: 'Factory Reset',
-                            description: 'Erase user templates and restore manufacturer defaults.',
-                            level: SafetyLevel.level4CriticalBlocked,
-                          );
-                        },
-                        child: const Text('Factory Reset'),
                       ),
                     ),
                   ],

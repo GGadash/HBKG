@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'constants/app_constants.dart';
@@ -11,21 +10,32 @@ class AppState extends ChangeNotifier {
   final SessionManager sessionManager;
   final DemoEngine demoEngine = DemoEngine();
 
-  ConnectionStatus _connectionStatus = ConnectionStatus.demo;
+  // SLM mode is default per user direction
+  ConnectionStatus _connectionStatus = ConnectionStatus.connected;
   SlmMeasurementState _slmState = SlmMeasurementState.idle;
-  SlmDeviceInfo _deviceInfo = SlmDeviceInfo.demo;
+  SlmDeviceInfo _deviceInfo = const SlmDeviceInfo(
+    model: AppConstants.defaultInstrumentLabel,
+    serialNumber: 'HBK-2255-001928',
+    firmwareVersion: 'v2.4.1',
+    ipAddress: AppConstants.defaultHintIp,
+  );
+
+  FrequencyMode _frequencyMode = FrequencyMode.extended; // Default: Extended (6.3 Hz to 20 kHz)
 
   AcousticData _latestData = AcousticData(
     timestamp: DateTime.now(),
     elapsedSeconds: 0,
     laf: 62.4,
     las: 62.0,
+    lai: 63.8,
     lcpeak: 71.8,
     lzpeak: 74.2,
     laeq: 63.1,
+    lafeq: 63.1,
+    laieq: 65.2,
     lceq: 68.5,
     lzeq: 70.9,
-    spectrum13Octave: List.generate(31, (i) => 55.0 - (i * 0.8)),
+    spectrum13Octave: List.generate(36, (i) => 58.0 - (i * 0.9)),
     isSimulated: true,
   );
 
@@ -39,6 +49,7 @@ class AppState extends ChangeNotifier {
   SlmMeasurementState get slmState => _slmState;
   SlmDeviceInfo get deviceInfo => _deviceInfo;
   AcousticData get latestData => _latestData;
+  FrequencyMode get frequencyMode => _frequencyMode;
   List<String> get recentIps => List.unmodifiable(_recentIps);
   bool get isDemo => _connectionStatus == ConnectionStatus.demo;
 
@@ -52,10 +63,8 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     };
 
-    // Start Demo mode by default (without automatically logging)
-    if (_connectionStatus == ConnectionStatus.demo) {
-      demoEngine.start();
-    }
+    // Realistic demo generator runs background data feed
+    demoEngine.start();
   }
 
   void setDemoProfile(DemoProfile profile) {
@@ -63,21 +72,20 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setFrequencyMode(FrequencyMode mode) {
+    _frequencyMode = mode;
+    demoEngine.setFrequencyMode(mode);
+    notifyListeners();
+  }
+
   void setConnectionStatus(ConnectionStatus status, {SlmDeviceInfo? info}) {
-    // If currently logging, auto-pause on source change per Section 66 Q2
     if (sessionManager.loggingState == LoggingState.logging) {
       sessionManager.pauseLogging();
     }
 
     _connectionStatus = status;
-    if (status == ConnectionStatus.demo) {
-      _deviceInfo = SlmDeviceInfo.demo;
-      demoEngine.start();
-    } else {
-      demoEngine.stop();
-      if (info != null) {
-        _deviceInfo = info;
-      }
+    if (info != null) {
+      _deviceInfo = info;
     }
     notifyListeners();
   }

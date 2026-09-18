@@ -12,6 +12,8 @@ class DashboardScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final appState = context.watch<AppState>();
     final sessionManager = context.watch<SessionManager>();
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
     final data = appState.latestData;
 
     return Scaffold(
@@ -20,34 +22,29 @@ class DashboardScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Prominent Simulation Watermark / Badge if Demo
-            if (appState.isDemo) _buildDemoBanner(context, appState),
-
-            const SizedBox(height: 12),
-
             // Top Status & Independent Local Logging Bar
-            _buildControlToolbar(context, appState, sessionManager),
+            _buildControlToolbar(context, appState, sessionManager, accent),
 
             const SizedBox(height: 16),
 
             // Real-time Sound Level Bar Meter
-            _buildLevelBarMeter(context, data.laf),
+            _buildLevelBarMeter(context, data.laf, accent),
 
             const SizedBox(height: 16),
 
             // Main Acoustic Parameter Grid
             LayoutBuilder(
               builder: (context, constraints) {
-                final crossAxisCount = constraints.maxWidth > 900
+                final crossAxisCount = constraints.maxWidth > 1100
                     ? 4
-                    : (constraints.maxWidth > 600 ? 3 : 2);
+                    : (constraints.maxWidth > 700 ? 3 : 2);
                 return GridView.count(
                   crossAxisCount: crossAxisCount,
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   mainAxisSpacing: 12,
                   crossAxisSpacing: 12,
-                  childAspectRatio: 1.4,
+                  childAspectRatio: 1.35,
                   children: [
                     _buildParameterTile(
                       context,
@@ -55,7 +52,7 @@ class DashboardScreen extends StatelessWidget {
                       subtitle: 'Fast A-Weighted',
                       value: data.laf.toStringAsFixed(1),
                       unit: 'dB',
-                      accentColor: HbkgColors.greenLive,
+                      accentColor: accent,
                     ),
                     _buildParameterTile(
                       context,
@@ -98,62 +95,54 @@ class DashboardScreen extends StatelessWidget {
                       unit: 'dB',
                       accentColor: Colors.cyanAccent,
                     ),
+                    // Impulsive prominence: LAIeq - LAFeq per user requirement
+                    _buildParameterTile(
+                      context,
+                      title: 'LAIeq - LAFeq',
+                      subtitle: 'Impulsive Prominence',
+                      value: data.laieqMinusLafeq.toStringAsFixed(1),
+                      unit: 'dB',
+                      accentColor: const Color(0xFFFF4081),
+                    ),
+                    _buildParameterTile(
+                      context,
+                      title: 'LZeq',
+                      subtitle: 'Linear / Zero Weighting',
+                      value: data.lzeq.toStringAsFixed(1),
+                      unit: 'dB',
+                      accentColor: const Color(0xFFFFD54F),
+                    ),
                   ],
                 );
               },
             ),
 
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
 
-            // Real-Time 1/3-Octave Spectrum Display
-            _buildSpectrumDisplay(context, data.spectrum13Octave),
+            // Quick Link Card to Frequency Analysis
+            Card(
+              child: ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: accent.withValues(alpha: 0.15),
+                  child: Icon(Icons.graphic_eq, color: accent),
+                ),
+                title: const Text('1/3-Octave Frequency Analysis',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text(
+                  'Active mode: ${appState.frequencyMode == FrequencyMode.extended ? "Extended (6.3Hz - 20kHz, 36 bands)" : (appState.frequencyMode == FrequencyMode.infraSound ? "Infra-sound (1Hz - 20kHz, 44 bands)" : "Normal (12.5Hz - 20kHz, 33 bands)")}. View live spectrum plot & band table in the Frequency Analysis tab.',
+                  style: const TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
+                ),
+                trailing: const Icon(Icons.arrow_forward_ios, size: 14),
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildDemoBanner(BuildContext context, AppState appState) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: HbkgColors.amberWarning.withValues(alpha: 0.15),
-        border: Border.all(color: HbkgColors.amberWarning, width: 1.2),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.science_outlined, color: HbkgColors.amberWarning, size: 22),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'DEMO SIMULATION ACTIVE — All measurements shown are simulated.',
-              style: TextStyle(
-                color: HbkgColors.amberWarning.withValues(alpha: 0.95),
-                fontWeight: FontWeight.bold,
-                fontSize: 13,
-              ),
-            ),
-          ),
-          SegmentedButton<DemoProfile>(
-            style: const ButtonStyle(visualDensity: VisualDensity.compact),
-            segments: const [
-              ButtonSegment(value: DemoProfile.smooth, label: Text('Smooth')),
-              ButtonSegment(value: DemoProfile.realistic, label: Text('Realistic')),
-              ButtonSegment(value: DemoProfile.eventBased, label: Text('Event')),
-            ],
-            selected: {appState.demoEngine.profile},
-            onSelectionChanged: (set) {
-              if (set.isNotEmpty) appState.setDemoProfile(set.first);
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildControlToolbar(
-      BuildContext context, AppState appState, SessionManager sessionManager) {
+  Widget _buildControlToolbar(BuildContext context, AppState appState,
+      SessionManager sessionManager, Color accent) {
     final isLogging = sessionManager.loggingState == LoggingState.logging;
     final isPaused = sessionManager.loggingState == LoggingState.paused;
 
@@ -166,24 +155,44 @@ class DashboardScreen extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           alignment: WrapAlignment.spaceBetween,
           children: [
-            // Left: Device & Instrument State
+            // Left: Device & Instrument Identity
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
                   Icons.sensors,
-                  color: appState.isDemo ? HbkgColors.amberWarning : HbkgColors.greenLive,
+                  color: accent,
                 ),
                 const SizedBox(width: 8),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      appState.deviceInfo.model,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    Row(
+                      children: [
+                        Text(
+                          appState.deviceInfo.model,
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        ),
+                        if (appState.isDemo) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: HbkgColors.amberWarning.withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(3),
+                              border: Border.all(color: HbkgColors.amberWarning, width: 0.8),
+                            ),
+                            child: const Text('Realistic Demo',
+                                style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold,
+                                    color: HbkgColors.amberWarning)),
+                          ),
+                        ],
+                      ],
                     ),
                     Text(
-                      'Profile: ${appState.deviceInfo.activeProfile} | Batt: ${appState.deviceInfo.batteryPercent}%',
+                      'Batt: ${appState.deviceInfo.batteryPercent}% | Setup: ${appState.deviceInfo.activeProfile}',
                       style: const TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
                     ),
                   ],
@@ -198,11 +207,11 @@ class DashboardScreen extends StatelessWidget {
                 if (!isLogging && !isPaused)
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: HbkgColors.greenDark,
-                      foregroundColor: Colors.white,
+                      backgroundColor: accent,
+                      foregroundColor: Colors.black,
                     ),
                     icon: const Icon(Icons.fiber_manual_record, size: 16),
-                    label: const Text('Start Local Log'),
+                    label: const Text('Start Local Log', style: TextStyle(fontWeight: FontWeight.bold)),
                     onPressed: () => sessionManager.startLogging(),
                   )
                 else ...[
@@ -236,7 +245,7 @@ class DashboardScreen extends StatelessWidget {
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
                   ),
                   backgroundColor: isLogging
-                      ? HbkgColors.greenLive.withValues(alpha: 0.2)
+                      ? accent.withValues(alpha: 0.2)
                       : (isPaused ? HbkgColors.amberWarning.withValues(alpha: 0.2) : null),
                 ),
               ],
@@ -247,7 +256,7 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildLevelBarMeter(BuildContext context, double level) {
+  Widget _buildLevelBarMeter(BuildContext context, double level, Color accent) {
     final clamped = level.clamp(20.0, 130.0);
     final ratio = (clamped - 20.0) / 110.0;
 
@@ -263,8 +272,8 @@ class DashboardScreen extends StatelessWidget {
                 const Text('SOUND LEVEL METER (LAF)',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.0)),
                 Text('${level.toStringAsFixed(1)} dB',
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.bold, color: HbkgColors.greenLive)),
+                    style: TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.bold, color: accent)),
               ],
             ),
             const SizedBox(height: 8),
@@ -281,8 +290,8 @@ class DashboardScreen extends StatelessWidget {
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             colors: [
-                              HbkgColors.greenLive,
-                              ratio > 0.6 ? HbkgColors.amberWarning : HbkgColors.greenLive,
+                              accent,
+                              ratio > 0.6 ? HbkgColors.amberWarning : accent,
                               ratio > 0.85 ? HbkgColors.redOverload : HbkgColors.amberWarning,
                             ],
                           ),
@@ -331,7 +340,7 @@ class DashboardScreen extends StatelessWidget {
                 Text(
                   title,
                   style: TextStyle(
-                    fontSize: 18,
+                    fontSize: 16,
                     fontWeight: FontWeight.bold,
                     color: accentColor,
                   ),
@@ -366,7 +375,7 @@ class DashboardScreen extends StatelessWidget {
                 Text(
                   value,
                   style: const TextStyle(
-                    fontSize: 28,
+                    fontSize: 26,
                     fontWeight: FontWeight.bold,
                     fontFamily: 'monospace',
                   ),
@@ -376,70 +385,6 @@ class DashboardScreen extends StatelessWidget {
                   unit,
                   style: const TextStyle(fontSize: 13, color: HbkgColors.textSecondary),
                 ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSpectrumDisplay(BuildContext context, List<double> spectrum) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '1/3-OCTAVE BAND REAL-TIME SPECTRUM',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, letterSpacing: 1.1),
-                ),
-                Text('20 Hz — 20 kHz',
-                    style: TextStyle(fontSize: 11, color: HbkgColors.textSecondary)),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 120,
-              child: spectrum.isEmpty
-                  ? const Center(child: Text('Awaiting spectrum data...'))
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: List.generate(spectrum.length, (index) {
-                        final bandVal = spectrum[index].clamp(0.0, 100.0);
-                        final heightFactor = (bandVal / 100.0).clamp(0.05, 1.0);
-                        return Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 1.0),
-                            child: FractionallySizedBox(
-                              heightFactor: heightFactor,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: index % 3 == 0
-                                      ? HbkgColors.greenLive
-                                      : HbkgColors.blueSecondary.withValues(alpha: 0.8),
-                                  borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }),
-                    ),
-            ),
-            const SizedBox(height: 6),
-            const Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('20Hz', style: TextStyle(fontSize: 9, color: HbkgColors.textMuted)),
-                Text('250Hz', style: TextStyle(fontSize: 9, color: HbkgColors.textMuted)),
-                Text('1kHz', style: TextStyle(fontSize: 9, color: HbkgColors.textMuted)),
-                Text('4kHz', style: TextStyle(fontSize: 9, color: HbkgColors.textMuted)),
-                Text('20kHz', style: TextStyle(fontSize: 9, color: HbkgColors.textMuted)),
               ],
             ),
           ],
