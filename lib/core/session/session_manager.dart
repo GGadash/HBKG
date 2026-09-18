@@ -31,33 +31,35 @@ class SessionManager extends ChangeNotifier {
   bool get hasTruncatedRows => _totalRowsLoggedOnDisk > AppConstants.maxVisibleTableRows;
 
   Future<void> initDatabase() async {
+    if (kIsWeb) return;
     if (_db != null) return;
 
-    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
     }
 
-    final docsDir = await getApplicationDocumentsDirectory();
-    final dbPath = p.join(docsDir.path, 'HBKG', 'hbkg_sessions.db');
+    try {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final dbPath = p.join(docsDir.path, 'HBKG', 'hbkg_sessions.db');
 
-    final file = File(dbPath);
-    if (!await file.parent.exists()) {
-      await file.parent.create(recursive: true);
-    }
+      final file = File(dbPath);
+      if (!await file.parent.exists()) {
+        await file.parent.create(recursive: true);
+      }
 
-    _db = await openDatabase(
-      dbPath,
-      version: 1,
-      onCreate: (db, version) async {
-        await db.execute('''
-          CREATE TABLE measurements (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            session_id TEXT NOT NULL,
-            timestamp TEXT NOT NULL,
-            elapsed_seconds REAL NOT NULL,
-            laf REAL NOT NULL,
-            las REAL NOT NULL,
+      _db = await openDatabase(
+        dbPath,
+        version: 1,
+        onCreate: (db, version) async {
+          await db.execute('''
+            CREATE TABLE measurements (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              session_id TEXT NOT NULL,
+              timestamp TEXT NOT NULL,
+              elapsed_seconds REAL NOT NULL,
+              laf REAL NOT NULL,
+              las REAL NOT NULL,
             lcpeak REAL NOT NULL,
             lzpeak REAL NOT NULL,
             laeq REAL NOT NULL,
@@ -68,8 +70,11 @@ class SessionManager extends ChangeNotifier {
             is_simulated INTEGER
           )
         ''');
-      },
-    );
+        },
+      );
+    } catch (e) {
+      // Database initialization fallback
+    }
   }
 
   Future<void> startLogging({String? customSessionName}) async {

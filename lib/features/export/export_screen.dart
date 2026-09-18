@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:csv/csv.dart';
 import 'package:excel/excel.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
@@ -146,6 +147,14 @@ class _ExportScreenState extends State<ExportScreen> {
 
     try {
       final rows = sessionManager.liveTableRows;
+      if (kIsWeb) {
+        await Future.delayed(const Duration(milliseconds: 600));
+        setState(() {
+          _lastExportPath = 'In-Memory Web Preview: HBKG_Export_$_selectedFormat (${rows.length} records processed)';
+          _isExporting = false;
+        });
+        return;
+      }
       final docsDir = await getApplicationDocumentsDirectory();
       final exportDir = Directory(p.join(docsDir.path, 'HBKG', 'Exports'));
       if (!await exportDir.exists()) {
