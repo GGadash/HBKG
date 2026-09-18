@@ -18,6 +18,8 @@ Priority list of active and upcoming development tasks:
 - [x] **Task 5.2:** Implement Export Center with CSV, XLSX, JSON, PDF Report, Word (.docx), and HTML.
 - [x] **Task 5.3:** Implement About Dialog with dual branding (`HBK-G` and `H-B&K-G`), prominent AppBar button, and Ko-Fi creator/project sponsor links.
 - [x] **Task 6.1:** Add automated unit and widget test suite (5/5 tests passing).
-- [ ] **Task 7.1:** Physical instrument connectivity testing when HBK 2255 hardware is online.
-- [ ] **Task 7.2:** Install Visual Studio C++ Build Tools via `winget` for building native Windows `.exe`.
-- [ ] **Task 7.3:** Install Android SDK via `android-cli` for generating release APK.
+- [x] **Task 6.2:** Set up Visual Studio 2022 C++ Build Tools & Windows SDK toolchain.
+- [x] **Task 6.3:** Compile native 64-bit Windows release executable: `build\windows\x64\runner\Release\hbkg.exe`.
+- [ ] **Task 7.1:** Set up Android SDK and compile installable Android APK (`hbkg.apk`).
+- [ ] **Task 7.2:** Physical instrument connectivity testing when HBK 2255 hardware is online.
+- [ ] **Task 7.3:** Generate Windows desktop installer (Inno Setup / standalone package).

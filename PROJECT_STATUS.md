@@ -1,20 +1,30 @@
 ﻿# HBKG Project Status
 
-**Last updated:** 2026-09-19 01:05  
+**Last updated:** 2026-09-19 01:38  
 **Specification:** v1.5 (Cross-Platform: Windows Desktop + Android 11+)  
-**Current milestone:** Milestone 1 — Cross-Platform Foundation & Enhanced Interactive Studio  
+**Current milestone:** Milestone 1 — Native Windows Desktop Build & Interactive Studio Complete  
 **Current branch:** master  
-**Live Preview:** http://localhost:5055  
+**Current commit:** ac8bec3  
+**Native Windows Executable:** `build\windows\x64\runner\Release\hbkg.exe`  
+**Web Live Preview:** http://localhost:5055  
 
 ## Current State
 - Specification updated to v1.5 with cross-platform requirements (Windows 10/11 + Android 11+ / API 30+).
 - Architectural decision confirmed: **Flutter (Dart)** selected as unified framework.
 - Flutter SDK 3.47.4 / Dart 3.13.3 installed in `C:\flutter` with user `PATH` configured.
-- Flutter cross-platform project scaffolded for **Windows Desktop** and **Android 11+** (`minSdk = 30`, network & cleartext traffic permissions configured).
+- Visual Studio 2022 C++ Build Tools & Windows 10/11 SDK installed and verified `[√]` in `flutter doctor`.
+- **Native Windows Release Executable Compiled:**
+  - Path: `build\windows\x64\runner\Release\hbkg.exe`
+  - Self-contained with `flutter_windows.dll`, `sqlite3.dll`, and `data/` assets.
+  - Successfully launched and tested without crash.
 - Complete core architecture, theme engine, navigation shell, demo simulation, and SQLite session logging implemented and validated.
-- All user-requested enhancements implemented, verified with unit tests, analyzed with 0 issues, and built to `build/web`.
 
 ## Working Features
+- **Native Windows 64-bit Desktop Application:**
+  - Standalone desktop app (`hbkg.exe`) with official metadata:
+    - ProductName: `HBKG`
+    - CompanyName: `Gadash (Akila DJ)`
+    - FileDescription: `HBKG - SLM Remote Desktop Studio for Open API of HBK 2255 & B&K 2245`
 - **Strict Navigation Order with Dedicated Frequency Analysis Screen:**
   1. Dashboard (1st)
   2. SLM Screen (2nd)
@@ -63,11 +73,11 @@
   - Ko-Fi creator & project sponsor links (`https://ko-fi.com/gadash` and `https://ko-fi.com/s/06caf1c2f0`).
 
 ## Tests Last Run
-- `flutter test`: 5/5 tests passed (all unit tests for acoustic models, frequency modes, derived metrics, and smoke test passed).
-- `flutter analyze`: 0 issues found (clean static analysis).
-- `flutter build web`: Built successfully (51.7s); live preview at `http://localhost:5055`.
+- `flutter test`: 5/5 tests passed.
+- `flutter analyze`: 0 issues found.
+- `flutter build windows --release`: Success (`hbkg.exe` generated).
+- Process execution test: Launched, initialized DLLs, verified healthy running state.
 
 ## Next Recommended Tasks
-- Test on physical HBK 2255 hardware when device is online.
-- Compile native Windows `.exe` when Visual Studio Build Tools are installed.
-- Compile Android APK when Android SDK is configured.
+- Path 2: Android APK build setup (`hbkg.apk`).
+- Path 3: Physical instrument connectivity validation on HBK 2255 hardware when online.
