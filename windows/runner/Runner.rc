@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.gadash" "\0"
-            VALUE "FileDescription", "hbkg" "\0"
+            VALUE "CompanyName", "Gadash (Akila DJ)" "\0"
+            VALUE "FileDescription", "HBKG - SLM Remote Desktop Studio for Open API of HBK 2255 & B&K 2245" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "hbkg" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.gadash. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Gadash (Akila DJ). All rights reserved." "\0"
             VALUE "OriginalFilename", "hbkg.exe" "\0"
-            VALUE "ProductName", "hbkg" "\0"
+            VALUE "ProductName", "HBKG" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
