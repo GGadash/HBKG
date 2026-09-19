@@ -55,8 +55,15 @@ class AcousticData {
   );
 
   // Derived acoustic parameters
-  double get lceqMinusLaeq => lceq - laeq;
-  double get laieqMinusLafeq => laieq - lafeq; // Prominence of impulsive noise
+  bool get hasCumulativeMetrics => laeq >= 0 && lceq >= 0;
+
+  double get lceqMinusLaeq => (lceq >= 0 && laeq >= 0) ? lceq - laeq : -32768.0;
+  double get laieqMinusLafeq => (laieq >= 0 && lafeq >= 0) ? laieq - lafeq : -32768.0; // Prominence of impulsive noise
+
+  static String formatDb(double val) {
+    if (val < 0 || val == -32768.0) return '---';
+    return val.toStringAsFixed(1);
+  }
 
   Map<String, dynamic> toMap() {
     return {

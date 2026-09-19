@@ -166,11 +166,24 @@ class WebXiClient {
     }
   }
 
-  /// Sends hardware keypad key: `PUT http://<IP>/Webxi/Applications/SLM?Action=key<Key>`
+  /// Sends hardware keypad key: `PUT http://<IP>/WebXi/Applications/SLM?Action=key<Key>`
+  /// Verified keys on physical HBK 2255: 'Up', 'Down', 'Left', 'Right', 'Menu'
   Future<bool> sendKey(String key) async {
-    // Web-XI uses: keyUp, keyDown, keyLeft, keyRight, keyMenu
-    final formattedKey = 'key${key[0].toUpperCase()}${key.substring(1).toLowerCase()}';
-    return sendAction(formattedKey);
+    final cleanKey = key.replaceAll('key', '').replaceAll('Arrow', '').trim();
+    final capitalized = cleanKey.isEmpty
+        ? 'Menu'
+        : '${cleanKey[0].toUpperCase()}${cleanKey.substring(1).toLowerCase()}';
+    return sendAction('key$capitalized');
+  }
+
+  /// Toggles measurement Start / Pause on physical SLM
+  Future<bool> startPause() async {
+    return sendAction('StartPause');
+  }
+
+  /// Stops measurement on physical SLM
+  Future<bool> stop() async {
+    return sendAction('Stop');
   }
 
   void _startPolling() {
@@ -210,13 +223,25 @@ class WebXiClient {
         final lcpeak = parseCentibels(jsonMap['LCpeak1s'], fallback: lcf + 10.0);
         final lzpeak = parseCentibels(jsonMap['LZpeak1s'], fallback: lzf + 10.0);
 
-        // Cumulative levels: if -32768, instrument is idle/not currently running integration
+        // Cumulative levels: if -32768, instrument is idle / not measuring.
+        // Keep -32768 sentinel so the UI displays '---' exactly as the physical SLM screen does!
         final rawLaeq = jsonMap['LAeq'];
-        final laeq = (rawLaeq is num && rawLaeq != -32768) ? rawLaeq / 100.0 : laf;
+        final bool isMeasuring = rawLaeq is num && rawLaeq != -32768;
+        final laeq = isMeasuring ? rawLaeq / 100.0 : -32768.0;
+
         final rawLceq = jsonMap['LCeq'];
-        final lceq = (rawLceq is num && rawLceq != -32768) ? rawLceq / 100.0 : lcf;
+        final lceq = (rawLceq is num && rawLceq != -32768) ? rawLceq / 100.0 : -32768.0;
+
         final rawLzeq = jsonMap['LZeq'];
-        final lzeq = (rawLzeq is num && rawLzeq != -32768) ? rawLzeq / 100.0 : lzf;
+        final lzeq = (rawLzeq is num && rawLzeq != -32768) ? rawLzeq / 100.0 : -32768.0;
+
+        final rawLafeq = jsonMap['LAFeq'];
+        final lafeq = (rawLafeq is num && rawLafeq != -32768) ? rawLafeq / 100.0 : -32768.0;
+
+        final rawLaieq = jsonMap['LAIeq'];
+        final laieq = (rawLaieq is num && rawLaieq != -32768) ? rawLaieq / 100.0 : -32768.0;
+
+        onStateChanged?.call(isMeasuring ? SlmMeasurementState.measuring : SlmMeasurementState.idle);
 
         // 1/3-Octave spectrum array from CPBLZF250ms
         List<double> spectrum = [];
@@ -239,8 +264,8 @@ class WebXiClient {
           lcpeak: lcpeak,
           lzpeak: lzpeak,
           laeq: laeq,
-          lafeq: laeq,
-          laieq: lai,
+          lafeq: lafeq,
+          laieq: laieq,
           lceq: lceq,
           lzeq: lzeq,
           spectrum13Octave: spectrum,

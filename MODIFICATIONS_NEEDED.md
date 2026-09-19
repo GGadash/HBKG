@@ -1,4 +1,4 @@
-﻿# HBKG — Modifications & Enhancements Specification
+# HBKG — Modifications & Enhancements Specification
 
 **Authoritative User Requirements Document**  
 **Project:** HBKG — SLM Remote Desktop Studio for Open API of HBK 2255 & B&K 2245, by Gadash (Akila DJ)  
@@ -27,10 +27,42 @@
 - **Display Screenshot Capture:**
   - Capture and save high-resolution PNG screenshots directly from the incoming display stream at native resolution.
 - **Display Video Recording:**
-  - Capture incoming display stream frames and encode them into MP4 video (H.264 / AVC with customizable CRF/CQ profile selection).
-  - Integrate tools like FFmpeg for clean frame stitching.
-- **Future Audio Room:**
-  - HBK 2255 supports audio streaming; design architecture to allow future audio capture (FLAC / AAC / Opus) multiplexed with display video.
+  - Capture incoming display
+
+## Section 1: Display Stream & Native Pixel Dimensions (Verified)
+- Native instrument display dimensions are confirmed: **240px wide × 320px tall** (3:4 portrait ratio).
+- Physical display stream path: `http://<IP>/display/tmp/screenDump.png`.
+- Default display scale: **2.0x** ($480 \times 640\text{ px}$).
+- Provide `+` and `-` zoom buttons with **0.5x steps** (1.0x, 1.5x, 2.0x default, 2.5x, 3.0x).
+
+## Section 2: Hardware Keypad Controls & Keyboard Bindings
+- **Action URLs:**
+  - Up: `PUT http://<IP>/WebXi/Applications/SLM?Action=keyUp`
+  - Down: `PUT http://<IP>/WebXi/Applications/SLM?Action=keyDown`
+  - Left: `PUT http://<IP>/WebXi/Applications/SLM?Action=keyLeft`
+  - Right: `PUT http://<IP>/WebXi/Applications/SLM?Action=keyRight`
+  - Center Menu: `PUT http://<IP>/WebXi/Applications/SLM?Action=keyMenu`
+  - Start / Pause: `PUT http://<IP>/WebXi/Applications/SLM?Action=StartPause`
+  - Stop: `PUT http://<IP>/WebXi/Applications/SLM?Action=Stop`
+- **Physical Keyboard Listeners:**
+  - Keyboard Arrow keys (`↑`, `↓`, `←`, `→`) trigger directional navigation.
+  - `Enter` / `M` triggers Center Menu / OK.
+  - `Space` / `R` triggers Start / Pause.
+  - `Esc` / `S` triggers Stop.
+  - Show small key indicator labels directly on each on-screen button.
+
+## Section 3: Video & Audio Studio Controls
+- **Video Rate Control:**
+  - Support both **CRF (Constant Rate Factor)** and **CQ (Constant Quantizer)**.
+  - Sliders labeled with **Low Q** and **High Q** at the boundaries.
+- **Audio Encoding Settings per Codec:**
+  - **FLAC:** Compression strength (0–8, Fast to Max), Bit depth (16/24-bit).
+  - **AAC:** Profiles (AAC-LC, HE-AAC), Bitrate (64k to 320k, Low Q to High Q), CBR/VBR.
+  - **Opus:** Application profile (Audio/Music vs VoIP/Speech), Bitrate (32k to 256k, Low Q to High Q), Frame size.
+
+## Section 4: Telemetry Availability by Measurement State
+- **Idle / Stopped State:** Instantaneous metrics (`LAF`, `LAS`, `LAI`, `LCF`, `LZF`) stream actively. Cumulative metrics (`LAeq`, `LCeq`, `LZeq`, `LAIeq - LAFeq`) return `-32768` (sentinel) and display `---` on both SLM screen and app.
+- **Measuring / Active State:** Full cumulative integration values populate live.
 - **Real Working Web-XI Endpoints (Verified on Hardware):**
   - `GET http://<IP>/webxi/Applications/SLM/State` — Retrieve measurement state (Idle, Measuring, Paused, Stopped).
   - `PUT http://<IP>/WebXi/Applications/SLM?Action=StartPause` — Start or pause measurement.

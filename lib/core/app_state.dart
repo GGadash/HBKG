@@ -124,6 +124,25 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> startPauseMeasurement() async {
+    if (isConnected) {
+      await webXiClient.startPause();
+    } else if (isDemo) {
+      final next = _slmState == SlmMeasurementState.measuring
+          ? SlmMeasurementState.paused
+          : SlmMeasurementState.measuring;
+      setSlmMeasurementState(next);
+    }
+  }
+
+  Future<void> stopMeasurement() async {
+    if (isConnected) {
+      await webXiClient.stop();
+    } else if (isDemo) {
+      setSlmMeasurementState(SlmMeasurementState.stopped);
+    }
+  }
+
   /// Real connection to physical instrument via Web-XI HTTP API
   Future<bool> connectToSlm(String ip, {int port = 80}) async {
     _connectionStatus = ConnectionStatus.connecting;

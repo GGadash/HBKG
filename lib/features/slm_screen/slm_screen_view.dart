@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import '../../core/app_state.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/models/acoustic_data.dart';
 import '../../core/models/slm_state.dart';
 import '../../core/safety/safety_interlock.dart';
 import '../../theme/hbkg_style.dart';
@@ -17,35 +19,79 @@ class SlmScreenView extends StatefulWidget {
 }
 
 class _SlmScreenViewState extends State<SlmScreenView> {
+  final FocusNode _focusNode = FocusNode();
+
+  // Screen resolution scale (Native SLM screen: 240px wide x 320px tall)
+  // Default: 2.0x (480 x 640 px), adjustable by 0.5x steps
+  double _displayScale = 2.0;
+
+  // Video recording options
   bool _isRecordingVideo = false;
-  double _crfQuality = 18.0; // High quality H.264 default (CRF 18)
-  String _audioCodecPlaceholder = 'FLAC (Lossless)'; // FLAC / AAC / Opus
+  String _videoRateControlMode = 'CRF'; // CRF or CQ
+  double _crfQuality = 18.0; // 14 (High Q) to 30 (Low Q), default 18
+  double _cqQuality = 16.0;  // 10 (High Q) to 40 (Low Q), default 16
+
+  // Audio recording options per codec
+  String _activeAudioCodec = 'FLAC'; // FLAC / AAC / Opus
+  double _flacCompressionStrength = 5.0; // 0 (Fast) to 8 (Max Compression)
+  String _flacBitDepth = '24-bit';
+  String _flacSampleRate = '48 kHz';
+
+  String _aacProfile = 'AAC-LC (Standard)';
+  double _aacBitrate = 192.0; // 64 to 320 kbps
+  String _aacMode = 'CBR (Constant)';
+
+  String _opusApplication = 'Audio / Music (Full Band)';
+  double _opusBitrate = 128.0; // 32 to 256 kbps
+  String _opusFrameSize = '20 ms';
+
+  @override
+  void initState() {
+    super.initState();
+    // Request focus so keyboard arrow keys and hotkeys work immediately
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final appState = context.watch<AppState>();
 
-    return Scaffold(
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final isWide = constraints.maxWidth >= 850;
+    return KeyboardListener(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: (event) {
+        if (event is KeyDownEvent) {
+          _handleHardwareKeyboard(event, appState);
+        }
+      },
+      child: Scaffold(
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 950;
 
-          return Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: isWide
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Display Screen (Live Bitmap / Virtual LCD)
-                      Expanded(
-                        flex: 3,
-                        child: _buildDisplayContainer(context, appState),
-                      ),
-                      const SizedBox(width: 16),
-                      // Physical Controls & Media Tools
-                      Expanded(
-                        flex: 2,
-                        child: SingleChildScrollView(
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(16.0),
+              child: isWide
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Display Screen (Native 240x320 scaled)
+                        Expanded(
+                          flex: 3,
+                          child: _buildDisplayContainer(context, appState),
+                        ),
+                        const SizedBox(width: 16),
+                        // Physical Controls & Recording Studio
+                        Expanded(
+                          flex: 2,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -55,11 +101,9 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                             ],
                           ),
                         ),
-                      ),
-                    ],
-                  )
-                : SingleChildScrollView(
-                    child: Column(
+                      ],
+                    )
+                  : Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _buildDisplayContainer(context, appState),
@@ -69,11 +113,30 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                         _buildMediaCapturePanel(context, appState),
                       ],
                     ),
-                  ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
+  }
+
+  void _handleHardwareKeyboard(KeyDownEvent event, AppState appState) {
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowUp) {
+      appState.sendSlmKey('Up');
+    } else if (key == LogicalKeyboardKey.arrowDown) {
+      appState.sendSlmKey('Down');
+    } else if (key == LogicalKeyboardKey.arrowLeft) {
+      appState.sendSlmKey('Left');
+    } else if (key == LogicalKeyboardKey.arrowRight) {
+      appState.sendSlmKey('Right');
+    } else if (key == LogicalKeyboardKey.enter) {
+      appState.sendSlmKey('Menu');
+    } else if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.keyR) {
+      appState.startPauseMeasurement();
+    } else if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.keyS) {
+      appState.stopMeasurement();
+    }
   }
 
   Widget _buildDisplayContainer(BuildContext context, AppState appState) {
@@ -93,24 +156,64 @@ class _SlmScreenViewState extends State<SlmScreenView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Bezel Header
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          // Bezel Header with Zoom Controls
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
             children: [
-              Text(
-                appState.isConnected
-                    ? appState.deviceInfo.model
-                    : (appState.isDemo ? 'HBK 2255 (SIMULATED)' : AppConstants.defaultInstrumentLabel),
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1.5,
-                ),
-              ),
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (appState.isConnected)
+                  Text(
+                    appState.isConnected
+                        ? '${appState.deviceInfo.model} (${appState.deviceInfo.serialNumber})'
+                        : (appState.isDemo ? 'HBK 2255 (SIMULATED)' : AppConstants.defaultInstrumentLabel),
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                ],
+              ),
+
+              // Zoom Controls: Native 240x320 with +/- in 0.5x steps
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.remove_circle_outline, size: 18, color: Colors.white70),
+                    tooltip: 'Zoom Out (-0.5x)',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _displayScale > 1.0
+                        ? () => setState(() => _displayScale = (_displayScale - 0.5).clamp(1.0, 4.0))
+                        : null,
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.black45,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: Text(
+                      '${_displayScale.toStringAsFixed(1)}x (${(240 * _displayScale).toInt()}×${(320 * _displayScale).toInt()})',
+                      style: const TextStyle(fontSize: 11, fontFamily: 'monospace', fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline, size: 18, color: Colors.white70),
+                    tooltip: 'Zoom In (+0.5x)',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _displayScale < 4.0
+                        ? () => setState(() => _displayScale = (_displayScale + 0.5).clamp(1.0, 4.0))
+                        : null,
+                  ),
+                  if (appState.isConnected) ...[
+                    const SizedBox(width: 6),
                     IconButton(
                       icon: const Icon(Icons.refresh, size: 16, color: Colors.white70),
                       tooltip: 'Refresh Screen Frame',
@@ -119,57 +222,48 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                         await appState.webXiClient.fetchDisplayImage();
                       },
                     ),
-                  Icon(
-                    appState.isConnected ? Icons.battery_5_bar : Icons.sensors_off,
-                    color: appState.isConnected ? HbkgColors.greenLive : Colors.white38,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    appState.isConnected
-                        ? '${appState.deviceInfo.batteryPercent}%'
-                        : (appState.isDemo ? 'DEMO' : 'OFFLINE'),
-                    style: const TextStyle(color: Colors.white70, fontSize: 11),
-                  ),
+                  ],
                 ],
               ),
             ],
           ),
           const SizedBox(height: 10),
 
-          // Physical Screen Stream or Virtual LCD
-          if (appState.isConnected && appState.latestDisplayFrame != null)
-            _buildLiveBitmapFrame(appState.latestDisplayFrame!)
-          else if (appState.isDemo)
-            _buildVirtualLcd(appState)
-          else
-            _buildOfflineDisplayPlaceholder(context, appState),
-        ],
-      ),
-    );
-  }
-
-  /// Direct raw bitmap/PNG display from `http://<IP>/display`
-  Widget _buildLiveBitmapFrame(Uint8List frameBytes) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.black,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white24, width: 2),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: Image.memory(
-          frameBytes,
-          fit: BoxFit.contain,
-          gaplessPlayback: true,
-          errorBuilder: (ctx, err, stack) => const Center(
-            child: Padding(
-              padding: EdgeInsets.all(32.0),
-              child: Text('Error decoding display frame from http://<IP>/display'),
+          // Physical Screen Stream or Virtual LCD centered at requested pixel scale
+          Center(
+            child: Container(
+              width: 240 * _displayScale,
+              height: 320 * _displayScale,
+              decoration: BoxDecoration(
+                color: Colors.black,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.white24, width: 2),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Colors.black87,
+                    blurRadius: 12,
+                    offset: Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: appState.isConnected && appState.latestDisplayFrame != null
+                    ? Image.memory(
+                        appState.latestDisplayFrame!,
+                        width: 240 * _displayScale,
+                        height: 320 * _displayScale,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        filterQuality: FilterQuality.medium,
+                      )
+                    : (appState.isDemo
+                        ? _buildVirtualLcd(appState)
+                        : _buildOfflineDisplayPlaceholder(context, appState)),
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -180,15 +274,10 @@ class _SlmScreenViewState extends State<SlmScreenView> {
 
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: HbkgColors.slmLcdBg,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white12, width: 1.5),
-      ),
+      color: HbkgColors.slmLcdBg,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Display Status Bar
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -204,36 +293,22 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                   appState.slmState == SlmMeasurementState.measuring
                       ? 'RUNNING'
                       : (appState.slmState == SlmMeasurementState.paused ? 'PAUSED' : 'READY'),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                 ),
               ),
               Text(
                 'T: ${data.elapsedSeconds.toStringAsFixed(1)} s',
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontFamily: 'monospace',
-                  fontSize: 11,
-                ),
+                style: const TextStyle(color: Colors.white70, fontFamily: 'monospace', fontSize: 11),
               ),
             ],
           ),
-          const SizedBox(height: 16),
-
-          // Primary Large Readout (LAF)
+          const Spacer(),
           Center(
             child: Column(
               children: [
                 const Text(
                   'LAF',
-                  style: TextStyle(
-                    color: HbkgColors.slmLcdGreen,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(color: HbkgColors.slmLcdGreen, fontSize: 18, fontWeight: FontWeight.bold),
                 ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -244,45 +319,33 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                       data.laf.toStringAsFixed(1),
                       style: const TextStyle(
                         color: HbkgColors.slmLcdText,
-                        fontSize: 54,
+                        fontSize: 48,
                         fontWeight: FontWeight.bold,
                         fontFamily: 'monospace',
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    const Text(
-                      'dB',
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+                    const SizedBox(width: 4),
+                    const Text('dB', style: TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.bold)),
                   ],
                 ),
               ],
             ),
           ),
-
-          const SizedBox(height: 12),
-
-          // Secondary Readouts Row
+          const Spacer(),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _buildSubReadout('LAeq', '${data.laeq.toStringAsFixed(1)} dB'),
-              _buildSubReadout('LCpeak', '${data.lcpeak.toStringAsFixed(1)} dB'),
-              _buildSubReadout('LCeq', '${data.lceq.toStringAsFixed(1)} dB'),
+              _buildSubReadout('LAeq', AcousticData.formatDb(data.laeq)),
+              _buildSubReadout('LCpeak', data.lcpeak.toStringAsFixed(1)),
+              _buildSubReadout('LZeq', AcousticData.formatDb(data.lzeq)),
             ],
           ),
-          const SizedBox(height: 14),
-
-          // Mini Bar Indicator
+          const SizedBox(height: 10),
           LinearProgressIndicator(
             value: (data.laf - 20).clamp(0, 110) / 110,
             backgroundColor: Colors.white12,
             color: data.isOverload ? HbkgColors.redOverload : HbkgColors.slmLcdGreen,
-            minHeight: 8,
+            minHeight: 6,
             borderRadius: BorderRadius.circular(4),
           ),
         ],
@@ -290,49 +353,31 @@ class _SlmScreenViewState extends State<SlmScreenView> {
     );
   }
 
-  /// Clean Offline Placeholder when physical instrument is not connected
   Widget _buildOfflineDisplayPlaceholder(BuildContext context, AppState appState) {
     return Container(
-      height: 280,
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0D1117),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white12, width: 1.5),
-      ),
+      color: const Color(0xFF0D1117),
+      padding: const EdgeInsets.all(20),
       child: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.screenshot_monitor, size: 48, color: Colors.white24),
-            const SizedBox(height: 12),
+            const Icon(Icons.screenshot_monitor, size: 40, color: Colors.white24),
+            const SizedBox(height: 8),
             const Text(
-              'SLM Display Stream Offline',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white70),
+              'SLM Screen Stream Offline',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white70),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             const Text(
-              'Connect your HBK 2255 or B&K 2245 to stream live display bitmap images from http://<IP>/display',
+              'Connecting to http://192.168.137.178/display/tmp/screenDump.png...',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
+              style: TextStyle(fontSize: 11, color: HbkgColors.textSecondary),
             ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 10,
-              children: [
-                FilledButton.icon(
-                  icon: const Icon(Icons.link, size: 16),
-                  label: const Text('Go to Connection'),
-                  onPressed: () {
-                    // Navigate to Connection tab
-                  },
-                ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.science_outlined, size: 16),
-                  label: const Text('Try Demo Mode'),
-                  onPressed: () => appState.activateDemoMode(),
-                ),
-              ],
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.science_outlined, size: 14),
+              label: const Text('Try Demo Mode', style: TextStyle(fontSize: 11)),
+              onPressed: () => appState.activateDemoMode(),
             ),
           ],
         ),
@@ -343,12 +388,12 @@ class _SlmScreenViewState extends State<SlmScreenView> {
   Widget _buildSubReadout(String label, String value) {
     return Column(
       children: [
-        Text(label, style: const TextStyle(color: Colors.white60, fontSize: 11)),
+        Text(label, style: const TextStyle(color: Colors.white60, fontSize: 10)),
         Text(
-          value,
+          value.contains('dB') ? value : '$value dB',
           style: const TextStyle(
             color: Colors.white,
-            fontSize: 14,
+            fontSize: 13,
             fontWeight: FontWeight.bold,
             fontFamily: 'monospace',
           ),
@@ -357,6 +402,7 @@ class _SlmScreenViewState extends State<SlmScreenView> {
     );
   }
 
+  /// Replicated Physical Keypad with Visible Shortcut Badges
   Widget _buildDeviceControlsPanel(BuildContext context, AppState appState) {
     final isMeasuring = appState.slmState == SlmMeasurementState.measuring;
     final primaryColor = Theme.of(context).colorScheme.primary;
@@ -368,18 +414,31 @@ class _SlmScreenViewState extends State<SlmScreenView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Icon(Icons.gamepad_outlined, color: primaryColor, size: 20),
-                const SizedBox(width: 8),
-                const Text(
-                  'Physical SLM Display Keypad',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                Row(
+                  children: [
+                    Icon(Icons.gamepad_outlined, color: primaryColor, size: 20),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Physical Keypad Controls',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.white10,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Text('Keyboard Active', style: TextStyle(fontSize: 10, color: Colors.white70)),
                 ),
               ],
             ),
             const SizedBox(height: 4),
             const Text(
-              'Hardware buttons replicated from the physical 2255 / 2245 instrument face.',
+              'Hardware buttons replicated from the physical 2255 / 2245 instrument. Click with mouse or press the hotkey shown on each button.',
               style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
             ),
             const Divider(height: 20),
@@ -387,7 +446,7 @@ class _SlmScreenViewState extends State<SlmScreenView> {
             // Keypad Bezel Container
             Center(
               child: Container(
-                width: 250,
+                width: 270,
                 padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 14),
                 decoration: BoxDecoration(
                   color: const Color(0xFF14181F),
@@ -397,76 +456,80 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Up Arrow
-                    _buildNavButton(
-                      context,
+                    // Up Arrow [↑]
+                    _buildKeypadButton(
                       icon: Icons.arrow_upward,
                       label: 'UP',
-                      onTap: () => _sendSlmKey(context, appState, 'UP'),
+                      shortcut: '↑',
+                      onTap: () => appState.sendSlmKey('Up'),
                     ),
                     const SizedBox(height: 8),
 
-                    // Left, Menu (center ☰), Right
+                    // Left [←], Menu / OK [Enter], Right [→]
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        _buildNavButton(
-                          context,
+                        _buildKeypadButton(
                           icon: Icons.arrow_back,
                           label: 'LEFT',
-                          onTap: () => _sendSlmKey(context, appState, 'LEFT'),
+                          shortcut: '←',
+                          onTap: () => appState.sendSlmKey('Left'),
                         ),
                         const SizedBox(width: 12),
-                        _buildMenuButton(context, appState),
+                        _buildKeypadButton(
+                          icon: Icons.menu,
+                          label: 'MENU',
+                          shortcut: 'Enter',
+                          isCenterMenu: true,
+                          onTap: () => appState.sendSlmKey('Menu'),
+                        ),
                         const SizedBox(width: 12),
-                        _buildNavButton(
-                          context,
+                        _buildKeypadButton(
                           icon: Icons.arrow_forward,
                           label: 'RIGHT',
-                          onTap: () => _sendSlmKey(context, appState, 'RIGHT'),
+                          shortcut: '→',
+                          onTap: () => appState.sendSlmKey('Right'),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
 
-                    // Down Arrow
-                    _buildNavButton(
-                      context,
+                    // Down Arrow [↓]
+                    _buildKeypadButton(
                       icon: Icons.arrow_downward,
                       label: 'DOWN',
-                      onTap: () => _sendSlmKey(context, appState, 'DOWN'),
+                      shortcut: '↓',
+                      onTap: () => appState.sendSlmKey('Down'),
                     ),
 
                     const SizedBox(height: 24),
 
-                    // Bottom Action Row: Stop (Square ■) & Measure/Pause (Bullseye ◉)
+                    // Action Row: Stop [Esc] & Start/Pause [Space]
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
-                        // Stop (■)
-                        _buildActionSquareButton(
-                          context,
+                        // Stop [Esc / S]
+                        _buildStopButton(
                           isMeasuring: isMeasuring,
+                          shortcut: 'Esc',
                           onTap: () async {
                             final approved = await SafetyInterlock.confirmAction(
                               context: context,
                               actionName: 'Stop Measurement',
-                              description: 'Stop the active measurement session on the SLM.',
+                              description: 'Stop the active measurement session on the physical SLM.',
                               level: SafetyLevel.level2SafeWrite,
                             );
                             if (approved) {
-                              appState.setSlmMeasurementState(SlmMeasurementState.stopped);
-                              if (context.mounted) {
-                                _showToast(context, 'SLM: Measurement stopped');
-                              }
+                              appState.stopMeasurement();
+                              if (context.mounted) _showToast(context, 'SLM: Measurement stopped');
                             }
                           },
                         ),
 
-                        // Start / Pause (◉)
-                        _buildActionCircleButton(
-                          context,
+                        // Start / Pause [Space / R]
+                        _buildStartPauseButton(
                           isMeasuring: isMeasuring,
+                          shortcut: 'Space',
                           onTap: () async {
                             final approved = await SafetyInterlock.confirmAction(
                               context: context,
@@ -477,14 +540,9 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                               level: SafetyLevel.level2SafeWrite,
                             );
                             if (approved) {
-                              appState.setSlmMeasurementState(isMeasuring
-                                  ? SlmMeasurementState.paused
-                                  : SlmMeasurementState.measuring);
+                              appState.startPauseMeasurement();
                               if (context.mounted) {
-                                _showToast(
-                                  context,
-                                  isMeasuring ? 'SLM: Measurement paused' : 'SLM: Measurement started',
-                                );
+                                _showToast(context, isMeasuring ? 'SLM: Measurement paused' : 'SLM: Measuring started');
                               }
                             }
                           },
@@ -501,7 +559,138 @@ class _SlmScreenViewState extends State<SlmScreenView> {
     );
   }
 
-  /// Media Capture & Recording Panel (Screenshots & H.264 Video Recording)
+  Widget _buildKeypadButton({
+    required IconData icon,
+    required String label,
+    required String shortcut,
+    required VoidCallback onTap,
+    bool isCenterMenu = false,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(isCenterMenu ? 10 : 24),
+        child: Container(
+          width: isCenterMenu ? 56 : 46,
+          height: 46,
+          decoration: BoxDecoration(
+            color: isCenterMenu ? const Color(0xFF262E3B) : const Color(0xFF1E242F),
+            borderRadius: isCenterMenu ? BorderRadius.circular(10) : BorderRadius.circular(24),
+            border: Border.all(color: Colors.white24, width: 1.2),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: Colors.white, size: isCenterMenu ? 20 : 18),
+              const SizedBox(height: 1),
+              Text(
+                '[$shortcut]',
+                style: const TextStyle(fontSize: 8, color: Colors.white60, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStopButton({
+    required bool isMeasuring,
+    required String shortcut,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: 'Stop / Reset [$shortcut]',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            width: 58,
+            height: 56,
+            decoration: BoxDecoration(
+              color: const Color(0xFF1E242F),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: isMeasuring ? HbkgColors.redOverload : Colors.white24,
+                width: 1.5,
+              ),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 16,
+                  height: 16,
+                  decoration: BoxDecoration(
+                    color: isMeasuring ? HbkgColors.redOverload : Colors.white,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '[$shortcut]',
+                  style: const TextStyle(fontSize: 9, color: Colors.white60, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStartPauseButton({
+    required bool isMeasuring,
+    required String shortcut,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: isMeasuring ? 'Pause [$shortcut]' : 'Start [$shortcut]',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(28),
+          child: Container(
+            width: 60,
+            height: 56,
+            decoration: BoxDecoration(
+              color: const Color(0xFF1E242F),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isMeasuring ? HbkgColors.amberWarning : HbkgColors.greenLive,
+                width: 2.0,
+              ),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  isMeasuring ? Icons.pause : Icons.play_arrow,
+                  size: 20,
+                  color: isMeasuring ? HbkgColors.amberWarning : HbkgColors.greenLive,
+                ),
+                Text(
+                  '[$shortcut]',
+                  style: TextStyle(
+                    fontSize: 9,
+                    color: isMeasuring ? HbkgColors.amberWarning : HbkgColors.greenLive,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Media Capture & Recording Studio (CRF/CQ video + FLAC/AAC/Opus audio settings)
   Widget _buildMediaCapturePanel(BuildContext context, AppState appState) {
     final primaryColor = Theme.of(context).colorScheme.primary;
 
@@ -523,12 +712,12 @@ class _SlmScreenViewState extends State<SlmScreenView> {
             ),
             const SizedBox(height: 4),
             const Text(
-              'Capture PNG snapshots directly from http://<IP>/display or record MP4 (H.264/AVC) video streams.',
+              'Capture PNG snapshots directly from http://<IP>/display or record MP4 (H.264/AVC) video with audio multiplexing.',
               style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
             ),
             const SizedBox(height: 12),
 
-            // Screenshot Action Button (PNG)
+            // Screenshot & Video Trigger Buttons
             Wrap(
               spacing: 10,
               runSpacing: 8,
@@ -549,7 +738,7 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                     _showToast(
                       context,
                       _isRecordingVideo
-                          ? 'Started video recording: H.264 / AVC MP4 (CRF ${_crfQuality.toInt()})'
+                          ? 'Started video recording: H.264 / AVC MP4 ($_videoRateControlMode: ${_videoRateControlMode == "CRF" ? _crfQuality.toInt() : _cqQuality.toInt()})'
                           : 'Stopped recording. Video file saved.',
                     );
                   },
@@ -557,48 +746,222 @@ class _SlmScreenViewState extends State<SlmScreenView> {
               ],
             ),
 
-            const SizedBox(height: 14),
-            const Divider(height: 16),
+            const Divider(height: 24),
 
-            // Video Encoding Quality Slider (CRF / CQ)
+            // VIDEO ENCODING SETTINGS: CRF vs CQ
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Video Format & Quality:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                Text('H.264/AVC | CRF: ${_crfQuality.toInt()} (High Quality)',
-                    style: const TextStyle(fontSize: 11, color: HbkgColors.greenLive, fontFamily: 'monospace')),
-              ],
-            ),
-            Slider(
-              value: _crfQuality,
-              min: 14.0,
-              max: 30.0,
-              divisions: 16,
-              label: 'CRF ${_crfQuality.toInt()}',
-              onChanged: (val) => setState(() => _crfQuality = val),
-            ),
-
-            // Future Audio Stream Options (FLAC / AAC / Opus)
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('Audio Channel Container (Future):',
-                    style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary)),
-                DropdownButton<String>(
-                  value: _audioCodecPlaceholder,
-                  isDense: true,
-                  underline: const SizedBox(),
-                  items: const [
-                    DropdownMenuItem(value: 'FLAC (Lossless)', child: Text('FLAC (Lossless)')),
-                    DropdownMenuItem(value: 'AAC-LC (Standard)', child: Text('AAC-LC (Standard)')),
-                    DropdownMenuItem(value: 'Opus (Speech/Field)', child: Text('Opus (Speech/Field)')),
+                const Text('Video Rate Control:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                SegmentedButton<String>(
+                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                  segments: const [
+                    ButtonSegment(value: 'CRF', label: Text('CRF (Rate Factor)')),
+                    ButtonSegment(value: 'CQ', label: Text('CQ (Quantizer)')),
                   ],
-                  onChanged: (val) {
-                    if (val != null) setState(() => _audioCodecPlaceholder = val);
+                  selected: {_videoRateControlMode},
+                  onSelectionChanged: (set) {
+                    if (set.isNotEmpty) setState(() => _videoRateControlMode = set.first);
                   },
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+
+            if (_videoRateControlMode == 'CRF') ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('High Q (14)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
+                  Text('CRF: ${_crfQuality.toInt()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  const Text('Low Q (30)', style: TextStyle(fontSize: 10, color: HbkgColors.amberWarning)),
+                ],
+              ),
+              Slider(
+                value: _crfQuality,
+                min: 14.0,
+                max: 30.0,
+                divisions: 16,
+                label: 'CRF ${_crfQuality.toInt()}',
+                onChanged: (val) => setState(() => _crfQuality = val),
+              ),
+            ] else ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('High Q (10)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
+                  Text('CQ: ${_cqQuality.toInt()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  const Text('Low Q (40)', style: TextStyle(fontSize: 10, color: HbkgColors.amberWarning)),
+                ],
+              ),
+              Slider(
+                value: _cqQuality,
+                min: 10.0,
+                max: 40.0,
+                divisions: 30,
+                label: 'CQ ${_cqQuality.toInt()}',
+                onChanged: (val) => setState(() => _cqQuality = val),
+              ),
+            ],
+
+            const Divider(height: 20),
+
+            // AUDIO ENCODING SETTINGS PER CODEC
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Audio Codec Settings:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                SegmentedButton<String>(
+                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                  segments: const [
+                    ButtonSegment(value: 'FLAC', label: Text('FLAC')),
+                    ButtonSegment(value: 'AAC', label: Text('AAC')),
+                    ButtonSegment(value: 'Opus', label: Text('Opus')),
+                  ],
+                  selected: {_activeAudioCodec},
+                  onSelectionChanged: (set) {
+                    if (set.isNotEmpty) setState(() => _activeAudioCodec = set.first);
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+
+            // FLAC Controls
+            if (_activeAudioCodec == 'FLAC') ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Fast / Low Comp (0)', style: TextStyle(fontSize: 10, color: Colors.white60)),
+                  Text('Compression: ${_flacCompressionStrength.toInt()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  const Text('Max Compression (8)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
+                ],
+              ),
+              Slider(
+                value: _flacCompressionStrength,
+                min: 0.0,
+                max: 8.0,
+                divisions: 8,
+                label: 'Level ${_flacCompressionStrength.toInt()}',
+                onChanged: (val) => setState(() => _flacCompressionStrength = val),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  DropdownButton<String>(
+                    value: _flacBitDepth,
+                    isDense: true,
+                    underline: const SizedBox(),
+                    items: const [
+                      DropdownMenuItem(value: '16-bit', child: Text('16-bit Depth')),
+                      DropdownMenuItem(value: '24-bit', child: Text('24-bit Depth (Hi-Res)')),
+                    ],
+                    onChanged: (v) => setState(() => _flacBitDepth = v!),
+                  ),
+                  DropdownButton<String>(
+                    value: _flacSampleRate,
+                    isDense: true,
+                    underline: const SizedBox(),
+                    items: const [
+                      DropdownMenuItem(value: '48 kHz', child: Text('48 kHz Sample Rate')),
+                      DropdownMenuItem(value: '96 kHz', child: Text('96 kHz Sample Rate')),
+                    ],
+                    onChanged: (v) => setState(() => _flacSampleRate = v!),
+                  ),
+                ],
+              ),
+            ],
+
+            // AAC Controls
+            if (_activeAudioCodec == 'AAC') ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Low Q (64k)', style: TextStyle(fontSize: 10, color: HbkgColors.amberWarning)),
+                  Text('${_aacBitrate.toInt()} kbps ($_aacProfile)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  const Text('High Q (320k)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
+                ],
+              ),
+              Slider(
+                value: _aacBitrate,
+                min: 64.0,
+                max: 320.0,
+                divisions: 16,
+                label: '${_aacBitrate.toInt()} kbps',
+                onChanged: (val) => setState(() => _aacBitrate = val),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  DropdownButton<String>(
+                    value: _aacProfile,
+                    isDense: true,
+                    underline: const SizedBox(),
+                    items: const [
+                      DropdownMenuItem(value: 'AAC-LC (Standard)', child: Text('AAC-LC')),
+                      DropdownMenuItem(value: 'HE-AAC v1', child: Text('HE-AAC v1')),
+                      DropdownMenuItem(value: 'HE-AAC v2', child: Text('HE-AAC v2')),
+                    ],
+                    onChanged: (v) => setState(() => _aacProfile = v!),
+                  ),
+                  DropdownButton<String>(
+                    value: _aacMode,
+                    isDense: true,
+                    underline: const SizedBox(),
+                    items: const [
+                      DropdownMenuItem(value: 'CBR (Constant)', child: Text('Constant Bitrate')),
+                      DropdownMenuItem(value: 'VBR (Variable)', child: Text('Variable Bitrate')),
+                    ],
+                    onChanged: (v) => setState(() => _aacMode = v!),
+                  ),
+                ],
+              ),
+            ],
+
+            // Opus Controls
+            if (_activeAudioCodec == 'Opus') ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Low Q (32k)', style: TextStyle(fontSize: 10, color: HbkgColors.amberWarning)),
+                  Text('${_opusBitrate.toInt()} kbps', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  const Text('High Q (256k)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
+                ],
+              ),
+              Slider(
+                value: _opusBitrate,
+                min: 32.0,
+                max: 256.0,
+                divisions: 14,
+                label: '${_opusBitrate.toInt()} kbps',
+                onChanged: (val) => setState(() => _opusBitrate = val),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  DropdownButton<String>(
+                    value: _opusApplication,
+                    isDense: true,
+                    underline: const SizedBox(),
+                    items: const [
+                      DropdownMenuItem(value: 'Audio / Music (Full Band)', child: Text('Audio / Music')),
+                      DropdownMenuItem(value: 'VoIP / Speech (Voice Optimized)', child: Text('VoIP / Speech')),
+                    ],
+                    onChanged: (v) => setState(() => _opusApplication = v!),
+                  ),
+                  DropdownButton<String>(
+                    value: _opusFrameSize,
+                    isDense: true,
+                    underline: const SizedBox(),
+                    items: const [
+                      DropdownMenuItem(value: '20 ms', child: Text('20 ms Frame')),
+                      DropdownMenuItem(value: '40 ms', child: Text('40 ms Frame')),
+                    ],
+                    onChanged: (v) => setState(() => _opusFrameSize = v!),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -609,7 +972,6 @@ class _SlmScreenViewState extends State<SlmScreenView> {
     try {
       Uint8List? pngBytes = appState.latestDisplayFrame;
 
-      // If physical client has fetch method
       if (pngBytes == null && appState.isConnected) {
         pngBytes = await appState.webXiClient.fetchDisplayImage();
       }
@@ -625,7 +987,6 @@ class _SlmScreenViewState extends State<SlmScreenView> {
           if (pngBytes != null) {
             await file.writeAsBytes(pngBytes);
           } else {
-            // Generate dummy 1x1 or placeholder PNG for demo capture
             await file.writeAsString('PNG snapshot captured from HBKG');
           }
           savedPath = file.path;
@@ -640,146 +1001,6 @@ class _SlmScreenViewState extends State<SlmScreenView> {
         _showToast(context, 'Failed to save screenshot: $e');
       }
     }
-  }
-
-  Widget _buildNavButton(
-    BuildContext context, {
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(24),
-        child: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: const Color(0xFF1E242F),
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white24, width: 1.2),
-          ),
-          child: Icon(icon, color: Colors.white, size: 22),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMenuButton(BuildContext context, AppState appState) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: () => _sendSlmKey(context, appState, 'MENU'),
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          width: 48,
-          height: 44,
-          decoration: BoxDecoration(
-            color: const Color(0xFF262E3B),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: Colors.white30, width: 1.2),
-          ),
-          child: const Center(
-            child: Icon(Icons.menu, color: Colors.white, size: 24),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildActionSquareButton(
-    BuildContext context, {
-    required bool isMeasuring,
-    required VoidCallback onTap,
-  }) {
-    return Tooltip(
-      message: 'Stop / Reset (■)',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
-          child: Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: const Color(0xFF1E242F),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: isMeasuring ? HbkgColors.redOverload : Colors.white24,
-                width: 1.5,
-              ),
-            ),
-            child: Center(
-              child: Container(
-                width: 20,
-                height: 20,
-                decoration: BoxDecoration(
-                  color: isMeasuring ? HbkgColors.redOverload : Colors.white,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildActionCircleButton(
-    BuildContext context, {
-    required bool isMeasuring,
-    required VoidCallback onTap,
-  }) {
-    return Tooltip(
-      message: isMeasuring ? 'Pause Measurement (◉)' : 'Start Measurement (◉)',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(28),
-          child: Container(
-            width: 54,
-            height: 54,
-            decoration: BoxDecoration(
-              color: const Color(0xFF1E242F),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: isMeasuring ? HbkgColors.amberWarning : HbkgColors.greenLive,
-                width: 2.2,
-              ),
-            ),
-            child: Center(
-              child: Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(
-                  color: isMeasuring ? HbkgColors.amberWarning : HbkgColors.greenLive,
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: Icon(
-                    isMeasuring ? Icons.pause : Icons.circle,
-                    size: 10,
-                    color: Colors.black87,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _sendSlmKey(BuildContext context, AppState appState, String key) {
-    if (appState.isConnected) {
-      // In real Web-XI, display interaction or keys are supported via keypad actions
-      appState.webXiClient.sendAction('Key_$key');
-    }
-    _showToast(context, 'SLM Key Sent: $key');
   }
 
   void _showToast(BuildContext context, String message) {

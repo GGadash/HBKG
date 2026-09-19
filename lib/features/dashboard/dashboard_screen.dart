@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/app_state.dart';
+import '../../core/models/slm_state.dart';
 import '../../core/session/session_manager.dart';
 import '../../theme/hbkg_style.dart';
 
@@ -119,16 +120,21 @@ class DashboardScreen extends StatelessWidget {
                     _buildParameterTile(
                       context,
                       title: 'LAeq',
-                      subtitle: 'Equivalent Level',
-                      value: appState.isOffline ? '--.-' : data.laeq.toStringAsFixed(1),
+                      subtitle: 'Equivalent Level (Integration)',
+                      value: appState.isOffline
+                          ? '--.-'
+                          : (data.hasCumulativeMetrics ? data.laeq.toStringAsFixed(1) : '---'),
                       unit: 'dB',
                       accentColor: Colors.white,
+                      badge: (!appState.isOffline && !data.hasCumulativeMetrics) ? 'IDLE / NOT MEASURING' : null,
                     ),
                     _buildParameterTile(
                       context,
                       title: 'LCeq',
                       subtitle: 'C-Weighted Eq',
-                      value: appState.isOffline ? '--.-' : data.lceq.toStringAsFixed(1),
+                      value: appState.isOffline
+                          ? '--.-'
+                          : (data.hasCumulativeMetrics ? data.lceq.toStringAsFixed(1) : '---'),
                       unit: 'dB',
                       accentColor: HbkgColors.purpleTertiary,
                     ),
@@ -136,7 +142,9 @@ class DashboardScreen extends StatelessWidget {
                       context,
                       title: 'LCeq - LAeq',
                       subtitle: 'Low Freq Balance',
-                      value: appState.isOffline ? '--.-' : data.lceqMinusLaeq.toStringAsFixed(1),
+                      value: appState.isOffline
+                          ? '--.-'
+                          : (data.hasCumulativeMetrics ? data.lceqMinusLaeq.toStringAsFixed(1) : '---'),
                       unit: 'dB',
                       accentColor: Colors.cyanAccent,
                     ),
@@ -145,7 +153,9 @@ class DashboardScreen extends StatelessWidget {
                       context,
                       title: 'LAIeq - LAFeq',
                       subtitle: 'Impulsive Prominence',
-                      value: appState.isOffline ? '--.-' : data.laieqMinusLafeq.toStringAsFixed(1),
+                      value: appState.isOffline
+                          ? '--.-'
+                          : (data.hasCumulativeMetrics ? data.laieqMinusLafeq.toStringAsFixed(1) : '---'),
                       unit: 'dB',
                       accentColor: const Color(0xFFFF4081),
                     ),
@@ -153,7 +163,9 @@ class DashboardScreen extends StatelessWidget {
                       context,
                       title: 'LZeq',
                       subtitle: 'Linear / Zero Weighting',
-                      value: appState.isOffline ? '--.-' : data.lzeq.toStringAsFixed(1),
+                      value: appState.isOffline
+                          ? '--.-'
+                          : (data.hasCumulativeMetrics ? data.lzeq.toStringAsFixed(1) : '---'),
                       unit: 'dB',
                       accentColor: const Color(0xFFFFD54F),
                     ),
@@ -266,6 +278,41 @@ class DashboardScreen extends StatelessWidget {
                 ),
               ],
             ),
+
+            // Center: SLM Hardware Measurement Controls
+            if (appState.isConnected || appState.isDemo)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: appState.slmState == SlmMeasurementState.measuring
+                          ? HbkgColors.amberWarning
+                          : HbkgColors.greenLive,
+                      side: BorderSide(
+                        color: appState.slmState == SlmMeasurementState.measuring
+                            ? HbkgColors.amberWarning
+                            : HbkgColors.greenLive,
+                      ),
+                    ),
+                    icon: Icon(
+                      appState.slmState == SlmMeasurementState.measuring ? Icons.pause : Icons.play_arrow,
+                      size: 16,
+                    ),
+                    label: Text(
+                      appState.slmState == SlmMeasurementState.measuring ? 'Pause SLM' : 'Start SLM [Space]',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                    ),
+                    onPressed: () => appState.startPauseMeasurement(),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    icon: const Icon(Icons.stop, size: 18, color: Colors.white70),
+                    tooltip: 'Stop SLM Measurement [Esc]',
+                    onPressed: () => appState.stopMeasurement(),
+                  ),
+                ],
+              ),
 
             // Right: Separate Local PC Logging Controls
             Row(
