@@ -11,6 +11,15 @@ import '../../core/models/slm_state.dart';
 import '../../core/safety/safety_interlock.dart';
 import '../../theme/hbkg_style.dart';
 
+/// Display upscaling and interpolation algorithms
+enum SlmResampleMethod {
+  lanczos, // Sharper (Lanczos / Bicubic cubic spline)
+  nearestNeighbor, // Nearest Neighbor (Crisp 1:1 integer pixel grid)
+  antiAliased, // Anti-Aliased (Smooth Mipmap)
+  smooth, // Smooth (Bilinear interpolation)
+  auto, // Smart Auto (NN on integer zooms, Lanczos on fractional)
+}
+
 class SlmScreenView extends StatefulWidget {
   const SlmScreenView({super.key});
 
@@ -39,26 +48,128 @@ class _SlmScreenViewState extends State<SlmScreenView> {
   int _zoomIndex = 5; // Default: 200% (2.0x, index 5)
   double get _displayScale => _zoomLevels[_zoomIndex];
 
+  // Resizing / Interpolation method
+  // Default at initial load (200%): Nearest Neighbor (crisp physical LCD)
+  // When + / - pressed: transitions to default sharp upscaler (Lanczos / Bicubic)
+  SlmResampleMethod _resampleMethod = SlmResampleMethod.nearestNeighbor;
+  bool _hasUserExplicitlySetMethod = false;
+
+  bool get _isNative100Percent => (_displayScale - 1.0).abs() < 0.001;
+
+  String get _currentResampleMethodName {
+    if (_isNative100Percent) {
+      return '1:1 Native Raw (Original Incoming Stream)';
+    }
+    switch (_resampleMethod) {
+      case SlmResampleMethod.lanczos:
+        return 'Sharper (Lanczos / Bicubic)';
+      case SlmResampleMethod.nearestNeighbor:
+        return 'Nearest Neighbor';
+      case SlmResampleMethod.antiAliased:
+        return 'Anti-Aliased';
+      case SlmResampleMethod.smooth:
+        return 'Smooth (Bilinear)';
+      case SlmResampleMethod.auto:
+        return 'Smart Auto';
+    }
+  }
+
+  String _getResampleShortLabel(SlmResampleMethod method) {
+    if (_isNative100Percent) {
+      return '1:1 Raw';
+    }
+    switch (method) {
+      case SlmResampleMethod.lanczos:
+        return 'Lanczos';
+      case SlmResampleMethod.nearestNeighbor:
+        return 'NN';
+      case SlmResampleMethod.antiAliased:
+        return 'Anti-Alias';
+      case SlmResampleMethod.smooth:
+        return 'Smooth';
+      case SlmResampleMethod.auto:
+        return 'Auto';
+    }
+  }
+
+  IconData _getResampleIcon(SlmResampleMethod method) {
+    if (_isNative100Percent) {
+      return Icons.image_outlined;
+    }
+    switch (method) {
+      case SlmResampleMethod.lanczos:
+        return Icons.blur_linear;
+      case SlmResampleMethod.nearestNeighbor:
+        return Icons.grid_4x4;
+      case SlmResampleMethod.antiAliased:
+        return Icons.filter_vintage;
+      case SlmResampleMethod.smooth:
+        return Icons.blur_on;
+      case SlmResampleMethod.auto:
+        return Icons.auto_awesome;
+    }
+  }
+
+  FilterQuality get _effectiveFilterQuality {
+    // Note: At 100% (1.0x), ALWAYS display the exact original incoming image without any improving measures, filtering or interpolation
+    if (_isNative100Percent) {
+      return FilterQuality.none;
+    }
+    switch (_resampleMethod) {
+      case SlmResampleMethod.nearestNeighbor:
+        return FilterQuality.none;
+      case SlmResampleMethod.smooth:
+        return FilterQuality.low;
+      case SlmResampleMethod.antiAliased:
+        return FilterQuality.medium;
+      case SlmResampleMethod.lanczos:
+        return FilterQuality.high;
+      case SlmResampleMethod.auto:
+        final isIntegerScale = (_displayScale - _displayScale.round()).abs() < 0.001;
+        return isIntegerScale ? FilterQuality.none : FilterQuality.high;
+    }
+  }
+
   void _zoomIn() {
     if (_zoomIndex < _zoomLevels.length - 1) {
-      setState(() => _zoomIndex++);
+      setState(() {
+        _zoomIndex++;
+        if (!_hasUserExplicitlySetMethod) {
+          _resampleMethod = SlmResampleMethod.lanczos;
+        }
+      });
     }
   }
 
   void _zoomOut() {
     if (_zoomIndex > 0) {
-      setState(() => _zoomIndex--);
+      setState(() {
+        _zoomIndex--;
+        if (!_hasUserExplicitlySetMethod) {
+          _resampleMethod = SlmResampleMethod.lanczos;
+        }
+      });
     }
   }
 
   void _resetZoom() {
-    setState(() => _zoomIndex = 5);
+    setState(() {
+      _zoomIndex = 5; // 200%
+      if (!_hasUserExplicitlySetMethod) {
+        _resampleMethod = SlmResampleMethod.nearestNeighbor;
+      }
+    });
   }
 
   void _setZoom(double scale) {
     final idx = _zoomLevels.indexOf(scale);
     if (idx != -1) {
-      setState(() => _zoomIndex = idx);
+      setState(() {
+        _zoomIndex = idx;
+        if (!_hasUserExplicitlySetMethod && idx != 5) {
+          _resampleMethod = SlmResampleMethod.lanczos;
+        }
+      });
     }
   }
 
@@ -230,25 +341,31 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                 ],
               ),
 
-              // Zoom Controls: Discrete sizes 25%, 50%, 75%, 100%, 150%, 200% (default), 250%, 300%, 350%, 400%
+              // Zoom Controls: Big + / - buttons, size pill, and small Resample Method button
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  // Minus button (Big enough)
                   IconButton(
-                    icon: const Icon(Icons.remove_circle_outline, size: 18, color: Colors.white70),
+                    icon: const Icon(Icons.remove_circle, size: 22, color: Colors.white),
                     tooltip: _zoomIndex > 0
                         ? 'Zoom Out to ${(_zoomLevels[_zoomIndex - 1] * 100).round()}%'
                         : 'Minimum Zoom (25%)',
-                    visualDensity: VisualDensity.compact,
+                    visualDensity: VisualDensity.standard,
+                    padding: const EdgeInsets.all(4),
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                     onPressed: _zoomIndex > 0 ? _zoomOut : null,
                   ),
+                  const SizedBox(width: 2),
+
+                  // Preset Dropdown Pill
                   PopupMenuButton<double>(
                     tooltip: 'Select Display Size (Default: 200%)',
                     color: const Color(0xFF24272D),
                     initialValue: _displayScale,
                     onSelected: _setZoom,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
                         color: Colors.black54,
                         borderRadius: BorderRadius.circular(4),
@@ -262,7 +379,7 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                           Text(
                             '${(_displayScale * 100).round()}% (${(240 * _displayScale).round()}×${(320 * _displayScale).round()})',
                             style: const TextStyle(
-                              fontSize: 11,
+                              fontSize: 12,
                               fontFamily: 'monospace',
                               fontWeight: FontWeight.bold,
                               color: Colors.white,
@@ -300,13 +417,111 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                       );
                     }).toList(),
                   ),
+                  const SizedBox(width: 2),
+
+                  // Plus button (Big enough)
                   IconButton(
-                    icon: const Icon(Icons.add_circle_outline, size: 18, color: Colors.white70),
+                    icon: const Icon(Icons.add_circle, size: 22, color: Colors.white),
                     tooltip: _zoomIndex < _zoomLevels.length - 1
                         ? 'Zoom In to ${(_zoomLevels[_zoomIndex + 1] * 100).round()}%'
                         : 'Maximum Zoom (400%)',
-                    visualDensity: VisualDensity.compact,
+                    visualDensity: VisualDensity.standard,
+                    padding: const EdgeInsets.all(4),
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                     onPressed: _zoomIndex < _zoomLevels.length - 1 ? _zoomIn : null,
+                  ),
+                  const SizedBox(width: 6),
+
+                  // Very small Resample Method button
+                  PopupMenuButton<SlmResampleMethod>(
+                    tooltip: _isNative100Percent
+                        ? 'At 100%, original incoming image is displayed unscaled (1:1 Raw). Click to configure zoom method.'
+                        : 'Scaling Method: $_currentResampleMethodName (Click to change)',
+                    color: const Color(0xFF24272D),
+                    initialValue: _resampleMethod,
+                    onSelected: (method) {
+                      setState(() {
+                        _resampleMethod = method;
+                        _hasUserExplicitlySetMethod = true;
+                      });
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.black45,
+                        borderRadius: BorderRadius.circular(3),
+                        border: Border.all(
+                          color: _isNative100Percent
+                              ? Colors.greenAccent.withValues(alpha: 0.6)
+                              : (_resampleMethod == SlmResampleMethod.lanczos
+                                  ? Colors.tealAccent.withValues(alpha: 0.5)
+                                  : Colors.white24),
+                          width: 0.8,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _getResampleIcon(_resampleMethod),
+                            size: 11,
+                            color: _isNative100Percent ? Colors.greenAccent : Colors.tealAccent,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            _getResampleShortLabel(_resampleMethod),
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.bold,
+                              color: _isNative100Percent ? Colors.greenAccent : Colors.white70,
+                              letterSpacing: 0.3,
+                            ),
+                          ),
+                          const Icon(Icons.arrow_drop_down, size: 10, color: Colors.white38),
+                        ],
+                      ),
+                    ),
+                    itemBuilder: (context) => [
+                      if (_isNative100Percent)
+                        const PopupMenuItem<SlmResampleMethod>(
+                          enabled: false,
+                          height: 28,
+                          child: Text(
+                            '• 100% Mode: Displays raw incoming image directly.\n• Below settings apply when zooming (+ / -):',
+                            style: TextStyle(fontSize: 10, color: Colors.tealAccent, fontStyle: FontStyle.italic),
+                          ),
+                        ),
+                      _buildResampleMenuItem(
+                        SlmResampleMethod.lanczos,
+                        'Sharper (Lanczos / Bicubic)',
+                        'Edge-preserving cubic kernel (sharp upscale default)',
+                        Icons.blur_linear,
+                      ),
+                      _buildResampleMenuItem(
+                        SlmResampleMethod.nearestNeighbor,
+                        'Nearest Neighbor',
+                        'Razor-sharp 1:1 pixel grid (default for 200% LCD)',
+                        Icons.grid_4x4,
+                      ),
+                      _buildResampleMenuItem(
+                        SlmResampleMethod.antiAliased,
+                        'Anti-Aliased',
+                        'Smooth anti-aliased reconstruction with mipmaps',
+                        Icons.filter_vintage,
+                      ),
+                      _buildResampleMenuItem(
+                        SlmResampleMethod.smooth,
+                        'Smooth (Bilinear)',
+                        'Soft linear interpolation',
+                        Icons.blur_on,
+                      ),
+                      _buildResampleMenuItem(
+                        SlmResampleMethod.auto,
+                        'Smart Auto',
+                        'NN on 200% / integers, Lanczos on fractional',
+                        Icons.auto_awesome,
+                      ),
+                    ],
                   ),
                   if (_zoomIndex != 5) ...[
                     const SizedBox(width: 4),
@@ -365,7 +580,8 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                           height: 320 * _displayScale,
                           fit: BoxFit.contain,
                           gaplessPlayback: true,
-                          filterQuality: FilterQuality.medium,
+                          filterQuality: _effectiveFilterQuality,
+                          isAntiAlias: !_isNative100Percent && (_effectiveFilterQuality != FilterQuality.none),
                         )
                       : SizedBox(
                           width: 240 * _displayScale,
@@ -385,6 +601,48 @@ class _SlmScreenViewState extends State<SlmScreenView> {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  PopupMenuItem<SlmResampleMethod> _buildResampleMenuItem(
+    SlmResampleMethod method,
+    String title,
+    String subtitle,
+    IconData icon,
+  ) {
+    final isCurrent = (_resampleMethod == method);
+    return PopupMenuItem<SlmResampleMethod>(
+      value: method,
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: isCurrent ? Colors.tealAccent : Colors.white70),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
+                    color: isCurrent ? Colors.tealAccent : Colors.white,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(fontSize: 10, color: Colors.white54),
+                ),
+              ],
+            ),
+          ),
+          if (isCurrent) ...[
+            const SizedBox(width: 8),
+            const Icon(Icons.check, size: 14, color: Colors.tealAccent),
+          ],
         ],
       ),
     );

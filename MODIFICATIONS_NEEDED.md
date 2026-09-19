@@ -33,7 +33,7 @@
 - Native instrument display dimensions are confirmed: **240px wide × 320px tall** (3:4 portrait ratio).
 - Physical display stream path: `http://<IP>/display/tmp/screenDump.png`.
 - Default display scale: **200%** ($480 \times 640\text{ px}$).
-- Discrete zoom sizes supported via `+` and `-` buttons, preset selector dropdown, and `Ctrl +/-` shortcuts:
+- Discrete zoom sizes supported via prominent `+` and `-` buttons, preset selector dropdown, and `Ctrl +/-` shortcuts:
   - **25%** ($60 \times 80\text{ px}$)
   - **50%** ($120 \times 160\text{ px}$)
   - **75%** ($180 \times 240\text{ px}$)
@@ -45,6 +45,18 @@
   - **350%** ($840 \times 1120\text{ px}$)
   - **400%** ($960 \times 1280\text{ px}$)
 - "Reset 200%" quick-action button restores the default scale when deviated.
+- **Resizing / Interpolation Method Controls:**
+  - A very small, compact button placed near the enlarged `+` and `-` zoom buttons allows configuring image scaling algorithms.
+  - **100% Raw Bypass Guarantee:** At 100% zoom ($240 \times 320\text{ px}$), the display strictly renders the original incoming image unscaled without any improving measures, filtering, or interpolation (`FilterQuality.none`, `isAntiAlias: false`), completely ignoring chosen resizing methods.
+  - **200% Initial Default:** When initially loaded at 200%, uses **Nearest Neighbor** (exact $2 \times 2$ pixel integer doubling for authentic crisp LCD screen rendering).
+  - **Zoom Transition:** When `+` or `-` is pressed, the system automatically transitions to the default sharp upscaling method: **Sharper (Lanczos / Bicubic)**.
+  - If zoomed to 150% and then returned to 200%, the sharp method (or user-selected method) remains active.
+  - Supported algorithms:
+    1. **Sharper (Lanczos / Bicubic)** — Advanced edge-preserving cubic reconstruction kernel (`FilterQuality.high`).
+    2. **Nearest Neighbor** — Razor-sharp 1:1 pixel replication (`FilterQuality.none`).
+    3. **Anti-Aliased** — Smooth anti-aliased reconstruction with mipmaps (`FilterQuality.medium`).
+    4. **Smooth (Bilinear)** — Soft linear interpolation (`FilterQuality.low`).
+    5. **Smart Auto** — Nearest Neighbor on integer scales (100%, 200%, 300%, 400%), Lanczos on fractional scales.
 
 ## Section 2: Hardware Keypad Controls & Keyboard Bindings
 - **Action URLs:**
