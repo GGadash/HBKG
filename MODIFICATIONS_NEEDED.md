@@ -74,14 +74,50 @@
   - `Esc` / `S` triggers Stop.
   - Show small key indicator labels directly on each on-screen button.
 
-## Section 3: Video & Audio Studio Controls
-- **Video Rate Control:**
-  - Support both **CRF (Constant Rate Factor)** and **CQ (Constant Quantizer)**.
-  - Sliders labeled with **Low Q** and **High Q** at the boundaries.
-- **Audio Encoding Settings per Codec:**
-  - **FLAC:** Compression strength (0–8, Fast to Max), Bit depth (16/24-bit).
-  - **AAC:** Profiles (AAC-LC, HE-AAC), Bitrate (64k to 320k, Low Q to High Q), CBR/VBR.
-  - **Opus:** Application profile (Audio/Music vs VoIP/Speech), Bitrate (32k to 256k, Low Q to High Q), Frame size.
+## Section 3: Video & Audio Studio Controls & Settings Defaults
+- **Hardware Display Refresh Cycle (Verified):**
+  - The HBK 2255 / 2245 instrument updates its internal display framebuffer `/display/tmp/screenDump.png` at **4 Hz** (every 250 ms, precisely synchronized with the 250 ms acoustic reporting interval).
+  - Default video recording frame rate is **4 FPS (1x Native Default)** to match hardware telemetry without wasteful redundant frame duplication.
+- **Video Frame Rate Options (Common & Practical Speeds):**
+  - **1x Native Default:** 4 FPS (1:1 direct instrument refresh)
+  - **Multipliers & Speeds:** 8 FPS (2x), 2 FPS (0.5x), 1 FPS (0.25x), 0.4 FPS (0.1x Slow-Mo / Timelapse)
+  - **NTSC Broadcast Standards:** 60/1001 (59.94 FPS), 30/1001 (29.97 FPS), 24/1001 (23.976 FPS Film)
+  - **Integer Standard Video Rates:** 60 FPS, 30 FPS, 24 FPS, 15 FPS, 10 FPS, 8 FPS, 4 FPS, 1 FPS (1-sec interval)
+- **Runtime Recording Studio & Capture Panel:**
+  - Container dropdown: **MP4 (Default)**, **MKV**, **MOV**.
+  - Video Profile / Tuning: **Still Image (Optimized for SLM screen updates - Default)**, **Standard Video**, **High Quality / Lossless**.
+  - Video Rate Control: Support both **CRF (Constant Rate Factor)** and **CQ (Constant Quantizer)** with explicit `Low Q` and `High Q` boundary labels.
+  - Video Frame Rate selector on main media panel and export modal.
+  - **Audio Encoding Controls & Advanced Parameters:**
+    - Codec selector: **FLAC (Default)**, **AAC**, **Opus**, **None (Mute)**.
+    - **Audio Quality Level:** Master (Lossless / 24-bit 48 kHz), High Quality (Hi-Res Default), Standard (192 kbps), Voice / Telemetry (64-128 kbps).
+    - **Compression Effect / Effort / Efficiency Level (with Visual Indicators):**
+      - Interactive 0–8 slider with real-time status badges:
+        - Low (0–2): `Fast Encode (Low CPU, Larger File)` (Orange badge)
+        - Medium (3–5): `Balanced CPU & Compression (Default)` (Blue badge)
+        - High (6–8): `Max Compression Efficiency (Smallest File, High CPU)` (Green badge)
+    - **Sampling Rates:** Input / Native (Passthrough), 96 kHz (Ultra Hi-Res), 48 kHz (Standard SLM Default), 44.1 kHz (CD Audio), 24 kHz (Telemetry), 16 kHz (Narrowband).
+    - **Bit Depths:** Input / Native (Passthrough), 32-bit Float (Full Dynamic Range), 24-bit (Hi-Res Default), 16-bit (Standard Audio).
+    - Codec-specific parameters:
+      - **AAC:** Profiles (AAC-LC, HE-AAC v1/v2), Bitrate (64k to 320k), CBR/VBR.
+      - **Opus:** Application profile (Audio/Music vs VoIP/Speech), Bitrate (32k to 256k), Frame size (20ms/40ms).
+    - **Small Configure Button (`Icons.tune`):** Placed in the Display Capture & Recording Studio header, launching a comprehensive fine-tuning modal dialog for all video and audio export options.
+- **Settings Tab — User-Configurable Defaults & Persistence:**
+  - **SLM Screen Defaults:**
+    - Default screen zoom level: **200% default** ($480 \times 640\text{ px}$), with discrete levels from 25% to 400%.
+    - Default resizing / interpolation method: **Nearest Neighbor (Default for crisp 200% LCD)**, with options for Lanczos / Bicubic, Anti-Aliased, Bilinear, and Smart Auto.
+    - Guaranteed 100% unscaled raw bypass regardless of configuration.
+  - **Media Recording Defaults:**
+    - Default video container (MP4 default).
+    - Default video profile (Still Image default).
+    - Default video frame rate (4 FPS 1x Native Default).
+    - Default rate control (CRF default with level 18; CQ default with level 16).
+    - Default audio track codec (FLAC default).
+    - Default audio quality level (High Quality Hi-Res default).
+    - Default audio compression effort (Level 5 Balanced default).
+    - Default audio sampling rate (48 kHz default).
+    - Default audio bit depth (24-bit default).
+    - All choices persist across application restarts in `SharedPreferences`.
 
 ## Section 4: Telemetry Availability by Measurement State
 - **Idle / Stopped State:** Instantaneous metrics (`LAF`, `LAS`, `LAI`, `LCF`, `LZF`) stream actively. Cumulative metrics (`LAeq`, `LCeq`, `LZeq`, `LAIeq - LAFeq`) return `-32768` (sentinel) and display `---` on both SLM screen and app.

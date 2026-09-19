@@ -152,11 +152,30 @@ class _SlmScreenViewState extends State<SlmScreenView> {
     }
   }
 
+  SlmResampleMethod _parseResampleMethod(String name) {
+    switch (name) {
+      case 'lanczos':
+        return SlmResampleMethod.lanczos;
+      case 'nearestNeighbor':
+        return SlmResampleMethod.nearestNeighbor;
+      case 'antiAliased':
+        return SlmResampleMethod.antiAliased;
+      case 'smooth':
+        return SlmResampleMethod.smooth;
+      case 'auto':
+        return SlmResampleMethod.auto;
+      default:
+        return SlmResampleMethod.nearestNeighbor;
+    }
+  }
+
   void _resetZoom() {
+    final appState = context.read<AppState>();
     setState(() {
-      _zoomIndex = 5; // 200%
+      final idx = _zoomLevels.indexOf(appState.defaultScreenZoom);
+      _zoomIndex = idx != -1 ? idx : 5;
       if (!_hasUserExplicitlySetMethod) {
-        _resampleMethod = SlmResampleMethod.nearestNeighbor;
+        _resampleMethod = _parseResampleMethod(appState.defaultResampleMethod);
       }
     });
   }
@@ -175,15 +194,19 @@ class _SlmScreenViewState extends State<SlmScreenView> {
 
   // Video recording options
   bool _isRecordingVideo = false;
+  String _videoContainer = 'MP4';
+  String _videoProfile = 'Still Image (Optimized)';
   String _videoRateControlMode = 'CRF'; // CRF or CQ
   double _crfQuality = 18.0; // 14 (High Q) to 30 (Low Q), default 18
   double _cqQuality = 16.0;  // 10 (High Q) to 40 (Low Q), default 16
+  String _videoFps = '4 FPS (1x Native Default)';
 
   // Audio recording options per codec
-  String _activeAudioCodec = 'FLAC'; // FLAC / AAC / Opus
-  double _flacCompressionStrength = 5.0; // 0 (Fast) to 8 (Max Compression)
-  String _flacBitDepth = '24-bit';
-  String _flacSampleRate = '48 kHz';
+  String _activeAudioCodec = 'FLAC'; // FLAC / AAC / Opus / None
+  String _audioQualityLevel = 'High Quality (Hi-Res)';
+  double _audioCompressionEffort = 5.0;
+  String _audioSampleRate = '48 kHz';
+  String _audioBitDepth = '24-bit';
 
   String _aacProfile = 'AAC-LC (Standard)';
   double _aacBitrate = 192.0; // 64 to 320 kbps
@@ -196,6 +219,34 @@ class _SlmScreenViewState extends State<SlmScreenView> {
   @override
   void initState() {
     super.initState();
+
+    final appState = context.read<AppState>();
+    final idx = _zoomLevels.indexOf(appState.defaultScreenZoom);
+    _zoomIndex = idx != -1 ? idx : 5;
+
+    _resampleMethod = _parseResampleMethod(appState.defaultResampleMethod);
+
+    _videoContainer = appState.defaultVideoContainer;
+    _videoProfile = appState.defaultVideoProfile;
+    _videoRateControlMode = appState.defaultVideoRateControl;
+    _crfQuality = appState.defaultCrfQuality;
+    _cqQuality = appState.defaultCqQuality;
+    _videoFps = appState.defaultVideoFps;
+
+    _activeAudioCodec = appState.defaultAudioCodec;
+    _audioQualityLevel = appState.defaultAudioQualityLevel;
+    _audioCompressionEffort = appState.defaultAudioCompressionEffort;
+    _audioSampleRate = appState.defaultAudioSampleRate;
+    _audioBitDepth = appState.defaultAudioBitDepth;
+
+    _aacProfile = appState.defaultAacProfile;
+    _aacBitrate = appState.defaultAacBitrate;
+    _aacMode = appState.defaultAacMode;
+
+    _opusApplication = appState.defaultOpusApplication;
+    _opusBitrate = appState.defaultOpusBitrate;
+    _opusFrameSize = appState.defaultOpusFrameSize;
+
     // Request focus so keyboard arrow keys and hotkeys work immediately
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusNode.requestFocus();
@@ -1081,12 +1132,22 @@ class _SlmScreenViewState extends State<SlmScreenView> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Icon(Icons.video_camera_back_outlined, color: primaryColor, size: 20),
-                const SizedBox(width: 8),
-                const Text(
-                  'Display Capture & Recording Studio',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                Row(
+                  children: [
+                    Icon(Icons.video_camera_back_outlined, color: primaryColor, size: 20),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Display Capture & Recording Studio',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+                IconButton(
+                  icon: const Icon(Icons.tune, size: 18),
+                  tooltip: 'Advanced Export & Audio Configuration',
+                  onPressed: () => _showExportConfigDialog(context),
                 ),
               ],
             ),
@@ -1094,6 +1155,30 @@ class _SlmScreenViewState extends State<SlmScreenView> {
             const Text(
               'Capture PNG snapshots directly from http://<IP>/display or record MP4 (H.264/AVC) video with audio multiplexing.',
               style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
+            ),
+            const SizedBox(height: 10),
+
+            // Active Configuration Summary Pill
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.black26,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.white12),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.info_outline, size: 13, color: HbkgColors.blueSecondary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '$_videoContainer • $_videoFps • ${_videoRateControlMode == "CRF" ? "CRF ${_crfQuality.toInt()}" : "CQ ${_cqQuality.toInt()}"} • $_activeAudioCodec ($_audioBitDepth, $_audioSampleRate)',
+                      style: const TextStyle(fontSize: 11, color: Colors.white70, fontFamily: 'monospace'),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
 
@@ -1118,7 +1203,7 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                     _showToast(
                       context,
                       _isRecordingVideo
-                          ? 'Started video recording: H.264 / AVC MP4 ($_videoRateControlMode: ${_videoRateControlMode == "CRF" ? _crfQuality.toInt() : _cqQuality.toInt()})'
+                          ? 'Started recording: $_videoContainer ($_videoProfile, $_videoFps, $_videoRateControlMode: ${_videoRateControlMode == "CRF" ? _crfQuality.toInt() : _cqQuality.toInt()}, Audio: $_activeAudioCodec $_audioBitDepth $_audioSampleRate)'
                           : 'Stopped recording. Video file saved.',
                     );
                   },
@@ -1127,6 +1212,82 @@ class _SlmScreenViewState extends State<SlmScreenView> {
             ),
 
             const Divider(height: 24),
+
+            // Video Container, Profile & Frame Rate Selectors
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _videoContainer,
+                    decoration: const InputDecoration(
+                      labelText: 'Container',
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'MP4', child: Text('MP4')),
+                      DropdownMenuItem(value: 'MKV', child: Text('MKV')),
+                      DropdownMenuItem(value: 'MOV', child: Text('MOV')),
+                    ],
+                    onChanged: (v) => setState(() => _videoContainer = v!),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 4,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _videoProfile,
+                    decoration: const InputDecoration(
+                      labelText: 'Profile',
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'Still Image (Optimized)', child: Text('Still Image')),
+                      DropdownMenuItem(value: 'Standard Video', child: Text('Standard')),
+                      DropdownMenuItem(value: 'High Quality / Lossless', child: Text('Lossless')),
+                    ],
+                    onChanged: (v) => setState(() => _videoProfile = v!),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 5,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _videoFps,
+                    decoration: const InputDecoration(
+                      labelText: 'Frame Rate',
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: '4 FPS (1x Native Default)', child: Text('4 FPS (1x Native)')),
+                      DropdownMenuItem(value: '8 FPS (2x Speed)', child: Text('8 FPS (2x)')),
+                      DropdownMenuItem(value: '2 FPS (0.5x Speed)', child: Text('2 FPS (0.5x)')),
+                      DropdownMenuItem(value: '1 FPS (0.25x Speed)', child: Text('1 FPS (0.25x)')),
+                      DropdownMenuItem(value: '0.4 FPS (0.1x Speed)', child: Text('0.4 FPS (0.1x)')),
+                      DropdownMenuItem(value: '60/1001 (59.94 FPS NTSC)', child: Text('60/1.001 (59.94)')),
+                      DropdownMenuItem(value: '30/1001 (29.97 FPS NTSC)', child: Text('30/1.001 (29.97)')),
+                      DropdownMenuItem(value: '24/1001 (23.976 FPS Film)', child: Text('24/1.001 (23.98)')),
+                      DropdownMenuItem(value: '60 FPS', child: Text('60 FPS')),
+                      DropdownMenuItem(value: '30 FPS', child: Text('30 FPS')),
+                      DropdownMenuItem(value: '24 FPS', child: Text('24 FPS')),
+                      DropdownMenuItem(value: '15 FPS', child: Text('15 FPS')),
+                      DropdownMenuItem(value: '10 FPS', child: Text('10 FPS')),
+                      DropdownMenuItem(value: '8 FPS', child: Text('8 FPS')),
+                      DropdownMenuItem(value: '4 FPS', child: Text('4 FPS')),
+                      DropdownMenuItem(value: '1 FPS', child: Text('1 FPS')),
+                    ],
+                    onChanged: (v) => setState(() => _videoFps = v!),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
 
             // VIDEO ENCODING SETTINGS: CRF vs CQ
             Row(
@@ -1207,50 +1368,127 @@ class _SlmScreenViewState extends State<SlmScreenView> {
             ),
             const SizedBox(height: 10),
 
-            // FLAC Controls
-            if (_activeAudioCodec == 'FLAC') ...[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('Fast / Low Comp (0)', style: TextStyle(fontSize: 10, color: Colors.white60)),
-                  Text('Compression: ${_flacCompressionStrength.toInt()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                  const Text('Max Compression (8)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
-                ],
-              ),
-              Slider(
-                value: _flacCompressionStrength,
-                min: 0.0,
-                max: 8.0,
-                divisions: 8,
-                label: 'Level ${_flacCompressionStrength.toInt()}',
-                onChanged: (val) => setState(() => _flacCompressionStrength = val),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  DropdownButton<String>(
-                    value: _flacBitDepth,
-                    isDense: true,
-                    underline: const SizedBox(),
+            // Sampling Rate & Bit Depth Row
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _audioSampleRate,
+                    decoration: const InputDecoration(
+                      labelText: 'Sampling Rate',
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      border: OutlineInputBorder(),
+                    ),
                     items: const [
-                      DropdownMenuItem(value: '16-bit', child: Text('16-bit Depth')),
-                      DropdownMenuItem(value: '24-bit', child: Text('24-bit Depth (Hi-Res)')),
+                      DropdownMenuItem(value: 'Input / Native', child: Text('Input / Native')),
+                      DropdownMenuItem(value: '96 kHz', child: Text('96 kHz')),
+                      DropdownMenuItem(value: '48 kHz', child: Text('48 kHz (Default)')),
+                      DropdownMenuItem(value: '44.1 kHz', child: Text('44.1 kHz')),
+                      DropdownMenuItem(value: '24 kHz', child: Text('24 kHz')),
+                      DropdownMenuItem(value: '16 kHz', child: Text('16 kHz')),
                     ],
-                    onChanged: (v) => setState(() => _flacBitDepth = v!),
+                    onChanged: (v) => setState(() {
+                      _audioSampleRate = v!;
+                    }),
                   ),
-                  DropdownButton<String>(
-                    value: _flacSampleRate,
-                    isDense: true,
-                    underline: const SizedBox(),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _audioBitDepth,
+                    decoration: const InputDecoration(
+                      labelText: 'Bit Depth',
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      border: OutlineInputBorder(),
+                    ),
                     items: const [
-                      DropdownMenuItem(value: '48 kHz', child: Text('48 kHz Sample Rate')),
-                      DropdownMenuItem(value: '96 kHz', child: Text('96 kHz Sample Rate')),
+                      DropdownMenuItem(value: 'Input / Native', child: Text('Input / Native')),
+                      DropdownMenuItem(value: '32-bit Float', child: Text('32-bit Float')),
+                      DropdownMenuItem(value: '24-bit', child: Text('24-bit (Hi-Res)')),
+                      DropdownMenuItem(value: '16-bit', child: Text('16-bit')),
                     ],
-                    onChanged: (v) => setState(() => _flacSampleRate = v!),
+                    onChanged: (v) => setState(() {
+                      _audioBitDepth = v!;
+                    }),
                   ),
-                ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+
+            // Audio Quality Level Dropdown
+            DropdownButtonFormField<String>(
+              initialValue: _audioQualityLevel,
+              decoration: const InputDecoration(
+                labelText: 'Audio Quality Level',
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                border: OutlineInputBorder(),
               ),
-            ],
+              items: const [
+                DropdownMenuItem(value: 'High Quality (Hi-Res)', child: Text('High Quality (Hi-Res - Default)')),
+                DropdownMenuItem(value: 'Master (Lossless / 24-bit 48 kHz)', child: Text('Master (Lossless / 24-bit 48 kHz)')),
+                DropdownMenuItem(value: 'Standard (192 kbps)', child: Text('Standard (192 kbps)')),
+                DropdownMenuItem(value: 'Voice / Telemetry (64-128 kbps)', child: Text('Voice / Telemetry (64-128 kbps)')),
+              ],
+              onChanged: (v) => setState(() => _audioQualityLevel = v!),
+            ),
+            const SizedBox(height: 10),
+
+            // Compression Effort / Efficiency with visual indicator badge
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Compression Effort / Efficiency:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: _audioCompressionEffort <= 2
+                        ? Colors.orange.withValues(alpha: 0.2)
+                        : (_audioCompressionEffort <= 5
+                            ? Colors.blue.withValues(alpha: 0.2)
+                            : Colors.green.withValues(alpha: 0.2)),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(
+                      color: _audioCompressionEffort <= 2
+                          ? Colors.orangeAccent
+                          : (_audioCompressionEffort <= 5
+                              ? Colors.blueAccent
+                              : Colors.greenAccent),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Text(
+                    _audioCompressionEffort <= 2
+                        ? 'Effort ${_audioCompressionEffort.toInt()}/8: Fast (Low CPU)'
+                        : (_audioCompressionEffort <= 5
+                            ? 'Effort ${_audioCompressionEffort.toInt()}/8: Balanced'
+                            : 'Effort ${_audioCompressionEffort.toInt()}/8: Max Compression'),
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      color: _audioCompressionEffort <= 2
+                          ? Colors.orangeAccent
+                          : (_audioCompressionEffort <= 5
+                              ? Colors.blueAccent
+                              : Colors.greenAccent),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Slider(
+              value: _audioCompressionEffort,
+              min: 0.0,
+              max: 8.0,
+              divisions: 8,
+              label: 'Effort ${_audioCompressionEffort.toInt()}',
+              onChanged: (val) => setState(() {
+                _audioCompressionEffort = val;
+              }),
+            ),
 
             // AAC Controls
             if (_activeAudioCodec == 'AAC') ...[
@@ -1345,6 +1583,344 @@ class _SlmScreenViewState extends State<SlmScreenView> {
           ],
         ),
       ),
+    );
+  }
+
+  void _showExportConfigDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Row(
+                children: [
+                  Icon(Icons.tune, color: HbkgColors.blueSecondary),
+                  SizedBox(width: 8),
+                  Text('Audio & Video Export Configuration', style: TextStyle(fontSize: 16)),
+                ],
+              ),
+              content: SizedBox(
+                width: 520,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Configure encoding profiles, video frame rates, sampling rates, bit depths, and compression efficiency.',
+                        style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
+                      ),
+                      const Divider(height: 20),
+
+                      // Video Section Header
+                      const Text('Video Stream Settings', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: HbkgColors.blueSecondary)),
+                      const SizedBox(height: 8),
+
+                      // Frame Rate
+                      DropdownButtonFormField<String>(
+                        initialValue: _videoFps,
+                        decoration: const InputDecoration(
+                          labelText: 'Frame Rate (SLM refresh is 4 Hz default)',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: '4 FPS (1x Native Default)', child: Text('4 FPS (1x Native Default - 4 Hz SLM Cycle)')),
+                          DropdownMenuItem(value: '8 FPS (2x Speed)', child: Text('8 FPS (2x Speed Up)')),
+                          DropdownMenuItem(value: '2 FPS (0.5x Speed)', child: Text('2 FPS (0.5x Half Speed)')),
+                          DropdownMenuItem(value: '1 FPS (0.25x Speed)', child: Text('1 FPS (0.25x Quarter Speed)')),
+                          DropdownMenuItem(value: '0.4 FPS (0.1x Speed)', child: Text('0.4 FPS (0.1x Timelapse)')),
+                          DropdownMenuItem(value: '60/1001 (59.94 FPS NTSC)', child: Text('60/1001 (59.94 FPS NTSC)')),
+                          DropdownMenuItem(value: '30/1001 (29.97 FPS NTSC)', child: Text('30/1001 (29.97 FPS NTSC)')),
+                          DropdownMenuItem(value: '24/1001 (23.976 FPS Film)', child: Text('24/1001 (23.976 FPS Film)')),
+                          DropdownMenuItem(value: '60 FPS', child: Text('60 FPS (Ultra Smooth)')),
+                          DropdownMenuItem(value: '30 FPS', child: Text('30 FPS (Standard Video)')),
+                          DropdownMenuItem(value: '24 FPS', child: Text('24 FPS (Cinematic)')),
+                          DropdownMenuItem(value: '15 FPS', child: Text('15 FPS (Compact Video)')),
+                          DropdownMenuItem(value: '10 FPS', child: Text('10 FPS')),
+                          DropdownMenuItem(value: '8 FPS', child: Text('8 FPS')),
+                          DropdownMenuItem(value: '4 FPS', child: Text('4 FPS (Direct 1:1 Refresh)')),
+                          DropdownMenuItem(value: '1 FPS', child: Text('1 FPS (Timelapse)')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) {
+                            setDialogState(() => _videoFps = v);
+                            setState(() => _videoFps = v);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Container & Profile Row
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _videoContainer,
+                              decoration: const InputDecoration(labelText: 'Container', isDense: true, border: OutlineInputBorder()),
+                              items: const [
+                                DropdownMenuItem(value: 'MP4', child: Text('MP4')),
+                                DropdownMenuItem(value: 'MKV', child: Text('MKV')),
+                                DropdownMenuItem(value: 'MOV', child: Text('MOV')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setDialogState(() => _videoContainer = v);
+                                  setState(() => _videoContainer = v);
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _videoProfile,
+                              decoration: const InputDecoration(labelText: 'Profile', isDense: true, border: OutlineInputBorder()),
+                              items: const [
+                                DropdownMenuItem(value: 'Still Image (Optimized)', child: Text('Still Image')),
+                                DropdownMenuItem(value: 'Standard Video', child: Text('Standard')),
+                                DropdownMenuItem(value: 'High Quality / Lossless', child: Text('Lossless')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setDialogState(() => _videoProfile = v);
+                                  setState(() => _videoProfile = v);
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Rate control & slider
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('Rate Control ($_videoRateControlMode):', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          SegmentedButton<String>(
+                            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                            segments: const [
+                              ButtonSegment(value: 'CRF', label: Text('CRF')),
+                              ButtonSegment(value: 'CQ', label: Text('CQ')),
+                            ],
+                            selected: {_videoRateControlMode},
+                            onSelectionChanged: (set) {
+                              if (set.isNotEmpty) {
+                                setDialogState(() => _videoRateControlMode = set.first);
+                                setState(() => _videoRateControlMode = set.first);
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: _videoRateControlMode == 'CRF' ? _crfQuality : _cqQuality,
+                        min: _videoRateControlMode == 'CRF' ? 14.0 : 10.0,
+                        max: _videoRateControlMode == 'CRF' ? 30.0 : 40.0,
+                        divisions: _videoRateControlMode == 'CRF' ? 16 : 30,
+                        label: '$_videoRateControlMode ${_videoRateControlMode == "CRF" ? _crfQuality.toInt() : _cqQuality.toInt()}',
+                        onChanged: (val) {
+                          setDialogState(() {
+                            if (_videoRateControlMode == 'CRF') {
+                              _crfQuality = val;
+                            } else {
+                              _cqQuality = val;
+                            }
+                          });
+                          setState(() {
+                            if (_videoRateControlMode == 'CRF') {
+                              _crfQuality = val;
+                            } else {
+                              _cqQuality = val;
+                            }
+                          });
+                        },
+                      ),
+
+                      const Divider(height: 20),
+
+                      // Audio Section Header
+                      const Text('Audio Stream Settings', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: HbkgColors.blueSecondary)),
+                      const SizedBox(height: 8),
+
+                      // Codec & Quality Level
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _activeAudioCodec,
+                              decoration: const InputDecoration(labelText: 'Audio Codec', isDense: true, border: OutlineInputBorder()),
+                              items: const [
+                                DropdownMenuItem(value: 'FLAC', child: Text('FLAC (Lossless)')),
+                                DropdownMenuItem(value: 'AAC', child: Text('AAC')),
+                                DropdownMenuItem(value: 'Opus', child: Text('Opus')),
+                                DropdownMenuItem(value: 'None', child: Text('None (Mute)')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setDialogState(() => _activeAudioCodec = v);
+                                  setState(() => _activeAudioCodec = v);
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _audioQualityLevel,
+                              decoration: const InputDecoration(labelText: 'Quality Level', isDense: true, border: OutlineInputBorder()),
+                              items: const [
+                                DropdownMenuItem(value: 'High Quality (Hi-Res)', child: Text('High Quality (Hi-Res)')),
+                                DropdownMenuItem(value: 'Master (Lossless / 24-bit 48 kHz)', child: Text('Master Lossless')),
+                                DropdownMenuItem(value: 'Standard (192 kbps)', child: Text('Standard')),
+                                DropdownMenuItem(value: 'Voice / Telemetry (64-128 kbps)', child: Text('Voice / Telemetry')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setDialogState(() => _audioQualityLevel = v);
+                                  setState(() => _audioQualityLevel = v);
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Sampling Rate & Bit Depth
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _audioSampleRate,
+                              decoration: const InputDecoration(labelText: 'Sampling Rate', isDense: true, border: OutlineInputBorder()),
+                              items: const [
+                                DropdownMenuItem(value: 'Input / Native', child: Text('Input / Native')),
+                                DropdownMenuItem(value: '96 kHz', child: Text('96 kHz')),
+                                DropdownMenuItem(value: '48 kHz', child: Text('48 kHz (Default)')),
+                                DropdownMenuItem(value: '44.1 kHz', child: Text('44.1 kHz')),
+                                DropdownMenuItem(value: '24 kHz', child: Text('24 kHz')),
+                                DropdownMenuItem(value: '16 kHz', child: Text('16 kHz')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setDialogState(() {
+                                    _audioSampleRate = v;
+                                  });
+                                  setState(() {
+                                    _audioSampleRate = v;
+                                  });
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _audioBitDepth,
+                              decoration: const InputDecoration(labelText: 'Bit Depth', isDense: true, border: OutlineInputBorder()),
+                              items: const [
+                                DropdownMenuItem(value: 'Input / Native', child: Text('Input / Native')),
+                                DropdownMenuItem(value: '32-bit Float', child: Text('32-bit Float')),
+                                DropdownMenuItem(value: '24-bit', child: Text('24-bit (Hi-Res)')),
+                                DropdownMenuItem(value: '16-bit', child: Text('16-bit')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setDialogState(() {
+                                    _audioBitDepth = v;
+                                  });
+                                  setState(() {
+                                    _audioBitDepth = v;
+                                  });
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Compression Effort with Indicator Badge
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Compression Effort / Efficiency:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: _audioCompressionEffort <= 2
+                                  ? Colors.orange.withValues(alpha: 0.2)
+                                  : (_audioCompressionEffort <= 5
+                                      ? Colors.blue.withValues(alpha: 0.2)
+                                      : Colors.green.withValues(alpha: 0.2)),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: _audioCompressionEffort <= 2
+                                    ? Colors.orangeAccent
+                                    : (_audioCompressionEffort <= 5
+                                        ? Colors.blueAccent
+                                        : Colors.greenAccent),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Text(
+                              _audioCompressionEffort <= 2
+                                  ? 'Effort ${_audioCompressionEffort.toInt()}/8: Fast (Low CPU)'
+                                  : (_audioCompressionEffort <= 5
+                                      ? 'Effort ${_audioCompressionEffort.toInt()}/8: Balanced'
+                                      : 'Effort ${_audioCompressionEffort.toInt()}/8: Max Compression'),
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: _audioCompressionEffort <= 2
+                                    ? Colors.orangeAccent
+                                    : (_audioCompressionEffort <= 5
+                                        ? Colors.blueAccent
+                                        : Colors.greenAccent),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: _audioCompressionEffort,
+                        min: 0.0,
+                        max: 8.0,
+                        divisions: 8,
+                        label: 'Effort ${_audioCompressionEffort.toInt()}',
+                        onChanged: (val) {
+                          setDialogState(() {
+                            _audioCompressionEffort = val;
+                          });
+                          setState(() {
+                            _audioCompressionEffort = val;
+                          });
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogCtx).pop(),
+                  child: const Text('Close'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    Navigator.of(dialogCtx).pop();
+                    _showToast(context, 'Export configuration applied.');
+                  },
+                  child: const Text('Apply Settings'),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 
