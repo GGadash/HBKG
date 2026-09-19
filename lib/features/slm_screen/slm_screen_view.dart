@@ -22,8 +22,45 @@ class _SlmScreenViewState extends State<SlmScreenView> {
   final FocusNode _focusNode = FocusNode();
 
   // Screen resolution scale (Native SLM screen: 240px wide x 320px tall)
-  // Default: 2.0x (480 x 640 px), adjustable by 0.5x steps
-  double _displayScale = 2.0;
+  // Sizes: 25%, 50%, 75%, 100%, 150%, 200% (default), 250%, 300%, 350%, 400%
+  static const List<double> _zoomLevels = [
+    0.25,
+    0.50,
+    0.75,
+    1.00,
+    1.50,
+    2.00, // Default 200% (index 5)
+    2.50,
+    3.00,
+    3.50,
+    4.00,
+  ];
+
+  int _zoomIndex = 5; // Default: 200% (2.0x, index 5)
+  double get _displayScale => _zoomLevels[_zoomIndex];
+
+  void _zoomIn() {
+    if (_zoomIndex < _zoomLevels.length - 1) {
+      setState(() => _zoomIndex++);
+    }
+  }
+
+  void _zoomOut() {
+    if (_zoomIndex > 0) {
+      setState(() => _zoomIndex--);
+    }
+  }
+
+  void _resetZoom() {
+    setState(() => _zoomIndex = 5);
+  }
+
+  void _setZoom(double scale) {
+    final idx = _zoomLevels.indexOf(scale);
+    if (idx != -1) {
+      setState(() => _zoomIndex = idx);
+    }
+  }
 
   // Video recording options
   bool _isRecordingVideo = false;
@@ -122,6 +159,19 @@ class _SlmScreenViewState extends State<SlmScreenView> {
 
   void _handleHardwareKeyboard(KeyDownEvent event, AppState appState) {
     final key = event.logicalKey;
+    final isControl = HardwareKeyboard.instance.isControlPressed;
+    if (isControl) {
+      if (key == LogicalKeyboardKey.equal || key == LogicalKeyboardKey.numpadAdd) {
+        _zoomIn();
+        return;
+      } else if (key == LogicalKeyboardKey.minus || key == LogicalKeyboardKey.numpadSubtract) {
+        _zoomOut();
+        return;
+      } else if (key == LogicalKeyboardKey.digit0 || key == LogicalKeyboardKey.numpad0) {
+        _resetZoom();
+        return;
+      }
+    }
     if (key == LogicalKeyboardKey.arrowUp) {
       appState.sendSlmKey('Up');
     } else if (key == LogicalKeyboardKey.arrowDown) {
@@ -180,38 +230,96 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                 ],
               ),
 
-              // Zoom Controls: Native 240x320 with +/- in 0.5x steps
+              // Zoom Controls: Discrete sizes 25%, 50%, 75%, 100%, 150%, 200% (default), 250%, 300%, 350%, 400%
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
                     icon: const Icon(Icons.remove_circle_outline, size: 18, color: Colors.white70),
-                    tooltip: 'Zoom Out (-0.5x)',
+                    tooltip: _zoomIndex > 0
+                        ? 'Zoom Out to ${(_zoomLevels[_zoomIndex - 1] * 100).round()}%'
+                        : 'Minimum Zoom (25%)',
                     visualDensity: VisualDensity.compact,
-                    onPressed: _displayScale > 1.0
-                        ? () => setState(() => _displayScale = (_displayScale - 0.5).clamp(1.0, 4.0))
-                        : null,
+                    onPressed: _zoomIndex > 0 ? _zoomOut : null,
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.black45,
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: Colors.white12),
+                  PopupMenuButton<double>(
+                    tooltip: 'Select Display Size (Default: 200%)',
+                    color: const Color(0xFF24272D),
+                    initialValue: _displayScale,
+                    onSelected: _setZoom,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: _zoomIndex == 5 ? Colors.tealAccent.withValues(alpha: 0.5) : Colors.white24,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${(_displayScale * 100).round()}% (${(240 * _displayScale).round()}×${(320 * _displayScale).round()})',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.arrow_drop_down, size: 14, color: Colors.white70),
+                        ],
+                      ),
                     ),
-                    child: Text(
-                      '${_displayScale.toStringAsFixed(1)}x (${(240 * _displayScale).toInt()}×${(320 * _displayScale).toInt()})',
-                      style: const TextStyle(fontSize: 11, fontFamily: 'monospace', fontWeight: FontWeight.bold),
-                    ),
+                    itemBuilder: (context) => _zoomLevels.map((scale) {
+                      final pct = (scale * 100).round();
+                      final w = (240 * scale).round();
+                      final h = (320 * scale).round();
+                      final isDefault = (scale == 2.0);
+                      final isCurrent = (scale == _displayScale);
+                      return PopupMenuItem<double>(
+                        value: scale,
+                        height: 32,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '$pct%  ($w×$h px)${isDefault ? ' [Default]' : ''}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
+                                color: isCurrent ? Colors.tealAccent : (isDefault ? Colors.white : Colors.white70),
+                              ),
+                            ),
+                            if (isCurrent)
+                              const Icon(Icons.check, size: 14, color: Colors.tealAccent),
+                          ],
+                        ),
+                      );
+                    }).toList(),
                   ),
                   IconButton(
                     icon: const Icon(Icons.add_circle_outline, size: 18, color: Colors.white70),
-                    tooltip: 'Zoom In (+0.5x)',
+                    tooltip: _zoomIndex < _zoomLevels.length - 1
+                        ? 'Zoom In to ${(_zoomLevels[_zoomIndex + 1] * 100).round()}%'
+                        : 'Maximum Zoom (400%)',
                     visualDensity: VisualDensity.compact,
-                    onPressed: _displayScale < 4.0
-                        ? () => setState(() => _displayScale = (_displayScale + 0.5).clamp(1.0, 4.0))
-                        : null,
+                    onPressed: _zoomIndex < _zoomLevels.length - 1 ? _zoomIn : null,
                   ),
+                  if (_zoomIndex != 5) ...[
+                    const SizedBox(width: 4),
+                    TextButton(
+                      onPressed: _resetZoom,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text('Reset 200%', style: TextStyle(fontSize: 10, color: Colors.tealAccent)),
+                    ),
+                  ],
                   if (appState.isConnected) ...[
                     const SizedBox(width: 6),
                     IconButton(
@@ -231,35 +339,49 @@ class _SlmScreenViewState extends State<SlmScreenView> {
 
           // Physical Screen Stream or Virtual LCD centered at requested pixel scale
           Center(
-            child: Container(
-              width: 240 * _displayScale,
-              height: 320 * _displayScale,
-              decoration: BoxDecoration(
-                color: Colors.black,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.white24, width: 2),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Colors.black87,
-                    blurRadius: 12,
-                    offset: Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: appState.isConnected && appState.latestDisplayFrame != null
-                    ? Image.memory(
-                        appState.latestDisplayFrame!,
-                        width: 240 * _displayScale,
-                        height: 320 * _displayScale,
-                        fit: BoxFit.contain,
-                        gaplessPlayback: true,
-                        filterQuality: FilterQuality.medium,
-                      )
-                    : (appState.isDemo
-                        ? _buildVirtualLcd(appState)
-                        : _buildOfflineDisplayPlaceholder(context, appState)),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Container(
+                width: 240 * _displayScale,
+                height: 320 * _displayScale,
+                decoration: BoxDecoration(
+                  color: Colors.black,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.white24, width: 2),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black87,
+                      blurRadius: 12,
+                      offset: Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: appState.isConnected && appState.latestDisplayFrame != null
+                      ? Image.memory(
+                          appState.latestDisplayFrame!,
+                          width: 240 * _displayScale,
+                          height: 320 * _displayScale,
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                          filterQuality: FilterQuality.medium,
+                        )
+                      : SizedBox(
+                          width: 240 * _displayScale,
+                          height: 320 * _displayScale,
+                          child: FittedBox(
+                            fit: BoxFit.contain,
+                            child: SizedBox(
+                              width: 240,
+                              height: 320,
+                              child: appState.isDemo
+                                  ? _buildVirtualLcd(appState)
+                                  : _buildOfflineDisplayPlaceholder(context, appState),
+                            ),
+                          ),
+                        ),
+                ),
               ),
             ),
           ),

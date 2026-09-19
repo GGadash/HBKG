@@ -32,8 +32,19 @@
 ## Section 1: Display Stream & Native Pixel Dimensions (Verified)
 - Native instrument display dimensions are confirmed: **240px wide × 320px tall** (3:4 portrait ratio).
 - Physical display stream path: `http://<IP>/display/tmp/screenDump.png`.
-- Default display scale: **2.0x** ($480 \times 640\text{ px}$).
-- Provide `+` and `-` zoom buttons with **0.5x steps** (1.0x, 1.5x, 2.0x default, 2.5x, 3.0x).
+- Default display scale: **200%** ($480 \times 640\text{ px}$).
+- Discrete zoom sizes supported via `+` and `-` buttons, preset selector dropdown, and `Ctrl +/-` shortcuts:
+  - **25%** ($60 \times 80\text{ px}$)
+  - **50%** ($120 \times 160\text{ px}$)
+  - **75%** ($180 \times 240\text{ px}$)
+  - **100%** ($240 \times 320\text{ px}$)
+  - **150%** ($360 \times 480\text{ px}$)
+  - **200%** ($480 \times 640\text{ px}$) — Default
+  - **250%** ($600 \times 800\text{ px}$)
+  - **300%** ($720 \times 960\text{ px}$)
+  - **350%** ($840 \times 1120\text{ px}$)
+  - **400%** ($960 \times 1280\text{ px}$)
+- "Reset 200%" quick-action button restores the default scale when deviated.
 
 ## Section 2: Hardware Keypad Controls & Keyboard Bindings
 - **Action URLs:**
