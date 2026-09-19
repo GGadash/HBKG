@@ -170,6 +170,52 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
             ),
+
+            const SizedBox(height: 16),
+
+            // Permissions & Safety Interlock Card
+            StatefulBuilder(
+              builder: (context, setStateLocal) {
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.shield_outlined, color: HbkgColors.greenLive),
+                            SizedBox(width: 8),
+                            Text('Permissions & Safety Interlock',
+                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Configure operational safety dialogs. Critical things like factory reset are strictly excluded from HBKG. Non-critical tasks are auto-permitted by default.',
+                          style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
+                        ),
+                        const Divider(height: 24),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Auto-Permit Non-Critical Tasks (Default: On)'),
+                          subtitle: const Text(
+                            'Execute safe commands (Start/Pause measurement, profile selection, screenshot capture) without popping up a confirmation modal every time.',
+                            style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
+                          ),
+                          value: SafetyInterlock.autoPermitSafeTasks,
+                          onChanged: (val) {
+                            setStateLocal(() {
+                              SafetyInterlock.autoPermitSafeTasks = val;
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
           ],
         ),
       ),

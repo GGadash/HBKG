@@ -5,8 +5,15 @@ import '../../core/constants/app_constants.dart';
 import '../../core/models/acoustic_data.dart';
 import '../../theme/hbkg_style.dart';
 
-class FrequencyAnalysisScreen extends StatelessWidget {
+class FrequencyAnalysisScreen extends StatefulWidget {
   const FrequencyAnalysisScreen({super.key});
+
+  @override
+  State<FrequencyAnalysisScreen> createState() => _FrequencyAnalysisScreenState();
+}
+
+class _FrequencyAnalysisScreenState extends State<FrequencyAnalysisScreen> {
+  int? _hoveredIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -14,6 +21,7 @@ class FrequencyAnalysisScreen extends StatelessWidget {
     final theme = Theme.of(context);
     final accent = theme.colorScheme.primary;
     final data = appState.latestData;
+    final isOffline = appState.isOffline;
 
     // Determine frequencies based on selected mode
     List<String> frequencies;
@@ -37,7 +45,7 @@ class FrequencyAnalysisScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Top Frequency Mode Selector & Broadband Summary Card
+            // Top Frequency Mode Selector & Information Bar
             Card(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
@@ -50,19 +58,45 @@ class FrequencyAnalysisScreen extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          '1/3-OCTAVE FREQUENCY ANALYSIS',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, letterSpacing: 1.1),
+                        Row(
+                          children: [
+                            const Text(
+                              '1/3-OCTAVE FREQUENCY ANALYSIS',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, letterSpacing: 1.1),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: appState.isConnected
+                                    ? accent.withValues(alpha: 0.15)
+                                    : (appState.isDemo
+                                        ? HbkgColors.amberWarning.withValues(alpha: 0.15)
+                                        : Colors.white10),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                appState.dataProvenance,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: appState.isConnected
+                                      ? accent
+                                      : (appState.isDemo ? HbkgColors.amberWarning : Colors.white60),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'IEC 61260 class 1 octave band filtering. ${frequencies.length} bands + broadband totals.',
+                          'IEC 61260 class 1 octave band filtering. ${frequencies.length} spectral bands + broadband comparison.',
                           style: const TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
                         ),
                       ],
                     ),
 
-                    // 3 Frequency Range Modes
+                    // 3 Frequency Range Modes (Extended 6.3Hz default)
                     SegmentedButton<FrequencyMode>(
                       style: const ButtonStyle(visualDensity: VisualDensity.compact),
                       segments: const [
@@ -72,7 +106,7 @@ class FrequencyAnalysisScreen extends StatelessWidget {
                         ),
                         ButtonSegment(
                           value: FrequencyMode.extended,
-                          label: Text('Extended (6.3Hz)'),
+                          label: Text('Extended (6.3Hz, Default)'),
                         ),
                         ButtonSegment(
                           value: FrequencyMode.normal,
@@ -95,13 +129,13 @@ class FrequencyAnalysisScreen extends StatelessWidget {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final isWide = constraints.maxWidth >= 900;
+                  final isWide = constraints.maxWidth >= 950;
 
                   return isWide
                       ? Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // Left: Frequency Spectrum Graph
+                            // Left: Frequency Spectrum Histogram Graph
                             Expanded(
                               flex: 3,
                               child: _buildSpectrumGraphCard(
@@ -111,6 +145,7 @@ class FrequencyAnalysisScreen extends StatelessWidget {
                                 data.laeq,
                                 data.lzeq,
                                 accent,
+                                isOffline,
                               ),
                             ),
                             const SizedBox(width: 12),
@@ -124,6 +159,7 @@ class FrequencyAnalysisScreen extends StatelessWidget {
                                 data.laeq,
                                 data.lzeq,
                                 accent,
+                                isOffline,
                               ),
                             ),
                           ],
@@ -134,7 +170,7 @@ class FrequencyAnalysisScreen extends StatelessWidget {
                             children: [
                               // Top: Graph
                               SizedBox(
-                                height: 320,
+                                height: 350,
                                 child: _buildSpectrumGraphCard(
                                   context,
                                   frequencies,
@@ -142,12 +178,13 @@ class FrequencyAnalysisScreen extends StatelessWidget {
                                   data.laeq,
                                   data.lzeq,
                                   accent,
+                                  isOffline,
                                 ),
                               ),
                               const SizedBox(height: 12),
                               // Bottom: Table
                               SizedBox(
-                                height: 380,
+                                height: 420,
                                 child: _buildSpectrumTableCard(
                                   context,
                                   frequencies,
@@ -155,6 +192,7 @@ class FrequencyAnalysisScreen extends StatelessWidget {
                                   data.laeq,
                                   data.lzeq,
                                   accent,
+                                  isOffline,
                                 ),
                               ),
                             ],
@@ -176,6 +214,7 @@ class FrequencyAnalysisScreen extends StatelessWidget {
     double laeq,
     double lzeq,
     Color accent,
+    bool isOffline,
   ) {
     return Card(
       child: Padding(
@@ -187,7 +226,7 @@ class FrequencyAnalysisScreen extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 const Text(
-                  'SPECTRUM BAR GRAPH',
+                  'ACOUSTIC SPECTRUM HISTOGRAM',
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, letterSpacing: 1.0),
                 ),
                 Row(
@@ -201,120 +240,165 @@ class FrequencyAnalysisScreen extends StatelessWidget {
                 ),
               ],
             ),
-            const Divider(height: 20),
+            const Divider(height: 18),
 
-            // Bar Chart Canvas
+            // Bar Chart Canvas with Y-axis grid
             Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
+              child: Stack(
                 children: [
-                  // 1/3 Octave Bands Bars
-                  Expanded(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: List.generate(frequencies.length, (idx) {
-                        final val = idx < spectrum.length ? spectrum[idx] : 45.0;
-                        final heightFactor = (val / 110.0).clamp(0.04, 1.0);
-
-                        return Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 1.0),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                FractionallySizedBox(
-                                  heightFactor: heightFactor,
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      color: accent.withValues(alpha: 0.85),
-                                      borderRadius:
-                                          const BorderRadius.vertical(top: Radius.circular(2)),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                if (frequencies.length <= 36 || idx % 2 == 0)
-                                  RotatedBox(
-                                    quarterTurns: 3,
-                                    child: Text(
-                                      frequencies[idx],
-                                      style: const TextStyle(
-                                          fontSize: 8, color: HbkgColors.textMuted),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }),
+                  // Horizontal dB Reference Gridlines
+                  Positioned.fill(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _buildGridLine('110 dB'),
+                        _buildGridLine('90 dB'),
+                        _buildGridLine('70 dB'),
+                        _buildGridLine('50 dB'),
+                        _buildGridLine('30 dB'),
+                        _buildGridLine('10 dB'),
+                      ],
                     ),
                   ),
 
-                  const VerticalDivider(width: 16),
-
-                  // Broadband Totals: LAeq and LZeq
-                  SizedBox(
-                    width: 50,
+                  // Actual Histogram Bars
+                  Positioned.fill(
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        // LAeq Bar
+                        // 1/3 Octave Bands Bars
                         Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                FractionallySizedBox(
-                                  heightFactor: (laeq / 110.0).clamp(0.05, 1.0),
-                                  child: Container(
-                                    decoration: const BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius:
-                                          BorderRadius.vertical(top: Radius.circular(2)),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: List.generate(frequencies.length, (idx) {
+                              final val = (!isOffline && idx < spectrum.length) ? spectrum[idx] : 0.0;
+                              final heightFactor = isOffline ? 0.02 : (val / 110.0).clamp(0.02, 1.0);
+                              final isHovered = _hoveredIndex == idx;
+
+                              return Expanded(
+                                child: InkWell(
+                                  onTap: () {
+                                    setState(() => _hoveredIndex = idx);
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 1.0),
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      children: [
+                                        FractionallySizedBox(
+                                          heightFactor: heightFactor,
+                                          child: Tooltip(
+                                            message: '${frequencies[idx]} Hz: ${val.toStringAsFixed(1)} dB',
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                color: isHovered
+                                                    ? Colors.white
+                                                    : accent.withValues(alpha: 0.85),
+                                                borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        if (frequencies.length <= 36 || idx % 2 == 0)
+                                          RotatedBox(
+                                            quarterTurns: 3,
+                                            child: Text(
+                                              frequencies[idx],
+                                              style: TextStyle(
+                                                fontSize: 8,
+                                                color: isHovered ? Colors.white : HbkgColors.textMuted,
+                                                fontWeight: isHovered ? FontWeight.bold : FontWeight.normal,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                 ),
-                                const SizedBox(height: 4),
-                                const RotatedBox(
-                                  quarterTurns: 3,
-                                  child: Text('LAeq',
-                                      style: TextStyle(
-                                          fontSize: 9,
-                                          fontWeight: FontWeight.bold,
-                                          color: Colors.white)),
-                                ),
-                              ],
-                            ),
+                              );
+                            }),
                           ),
                         ),
-                        // LZeq Bar
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                FractionallySizedBox(
-                                  heightFactor: (lzeq / 110.0).clamp(0.05, 1.0),
-                                  child: Container(
-                                    decoration: const BoxDecoration(
-                                      color: HbkgColors.amberWarning,
-                                      borderRadius:
-                                          BorderRadius.vertical(top: Radius.circular(2)),
-                                    ),
+
+                        const VerticalDivider(width: 16),
+
+                        // Broadband Totals: LAeq and LZeq
+                        SizedBox(
+                          width: 52,
+                          child: Row(
+                            children: [
+                              // LAeq Bar
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      FractionallySizedBox(
+                                        heightFactor: isOffline ? 0.02 : (laeq / 110.0).clamp(0.02, 1.0),
+                                        child: Tooltip(
+                                          message: 'LAeq (Broadband A-weighted): ${laeq.toStringAsFixed(1)} dB',
+                                          child: Container(
+                                            decoration: const BoxDecoration(
+                                              color: Colors.white,
+                                              borderRadius: BorderRadius.vertical(top: Radius.circular(2)),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      const RotatedBox(
+                                        quarterTurns: 3,
+                                        child: Text(
+                                          'LAeq',
+                                          style: TextStyle(
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(height: 4),
-                                const RotatedBox(
-                                  quarterTurns: 3,
-                                  child: Text('LZeq',
-                                      style: TextStyle(
-                                          fontSize: 9,
-                                          fontWeight: FontWeight.bold,
-                                          color: HbkgColors.amberWarning)),
+                              ),
+                              // LZeq Bar
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      FractionallySizedBox(
+                                        heightFactor: isOffline ? 0.02 : (lzeq / 110.0).clamp(0.02, 1.0),
+                                        child: Tooltip(
+                                          message: 'LZeq (Broadband Z/Linear): ${lzeq.toStringAsFixed(1)} dB',
+                                          child: Container(
+                                            decoration: const BoxDecoration(
+                                              color: HbkgColors.amberWarning,
+                                              borderRadius: BorderRadius.vertical(top: Radius.circular(2)),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      const RotatedBox(
+                                        quarterTurns: 3,
+                                        child: Text(
+                                          'LZeq',
+                                          style: TextStyle(
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.bold,
+                                            color: HbkgColors.amberWarning,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -329,6 +413,16 @@ class FrequencyAnalysisScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildGridLine(String label) {
+    return Row(
+      children: [
+        Text(label, style: const TextStyle(fontSize: 9, color: Colors.white24)),
+        const SizedBox(width: 4),
+        Expanded(child: Container(height: 0.5, color: Colors.white10)),
+      ],
+    );
+  }
+
   Widget _buildSpectrumTableCard(
     BuildContext context,
     List<String> frequencies,
@@ -336,6 +430,7 @@ class FrequencyAnalysisScreen extends StatelessWidget {
     double laeq,
     double lzeq,
     Color accent,
+    bool isOffline,
   ) {
     return Card(
       child: Padding(
@@ -366,11 +461,14 @@ class FrequencyAnalysisScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
-                  Text('LAeq: ${laeq.toStringAsFixed(1)} dB',
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
-                  Text('LZeq: ${lzeq.toStringAsFixed(1)} dB',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold, color: HbkgColors.amberWarning)),
+                  Text(
+                    'LAeq: ${isOffline ? "--.-" : laeq.toStringAsFixed(1)} dB',
+                    style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
+                  ),
+                  Text(
+                    'LZeq: ${isOffline ? "--.-" : lzeq.toStringAsFixed(1)} dB',
+                    style: const TextStyle(fontWeight: FontWeight.bold, color: HbkgColors.amberWarning),
+                  ),
                 ],
               ),
             ),
@@ -385,48 +483,54 @@ class FrequencyAnalysisScreen extends StatelessWidget {
                   separatorBuilder: (ctx, idx) => const Divider(height: 1),
                   itemBuilder: (ctx, idx) {
                     final freq = frequencies[idx];
-                    final val = idx < spectrum.length ? spectrum[idx] : 45.0;
+                    final val = (!isOffline && idx < spectrum.length) ? spectrum[idx] : 0.0;
+                    final isHovered = _hoveredIndex == idx;
 
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 65,
-                            child: Text(
-                              freq.contains('k') ? '$freq Hz' : '$freq Hz',
-                              style: const TextStyle(
-                                fontFamily: 'monospace',
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12,
+                    return InkWell(
+                      onTap: () => setState(() => _hoveredIndex = idx),
+                      child: Container(
+                        color: isHovered ? accent.withValues(alpha: 0.15) : null,
+                        padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 65,
+                              child: Text(
+                                '$freq Hz',
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontWeight: isHovered ? FontWeight.bold : FontWeight.w600,
+                                  fontSize: 12,
+                                  color: isHovered ? accent : null,
+                                ),
                               ),
                             ),
-                          ),
-                          Expanded(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(2),
-                              child: LinearProgressIndicator(
-                                value: (val / 110.0).clamp(0.0, 1.0),
-                                backgroundColor: Colors.white10,
-                                color: accent,
-                                minHeight: 6,
+                            Expanded(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(2),
+                                child: LinearProgressIndicator(
+                                  value: isOffline ? 0.0 : (val / 110.0).clamp(0.0, 1.0),
+                                  backgroundColor: Colors.white10,
+                                  color: accent,
+                                  minHeight: 6,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          SizedBox(
-                            width: 65,
-                            child: Text(
-                              '${val.toStringAsFixed(1)} dB',
-                              textAlign: TextAlign.end,
-                              style: const TextStyle(
-                                fontFamily: 'monospace',
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12,
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              width: 65,
+                              child: Text(
+                                isOffline ? '--.- dB' : '${val.toStringAsFixed(1)} dB',
+                                textAlign: TextAlign.end,
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     );
                   },

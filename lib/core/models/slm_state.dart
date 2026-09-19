@@ -23,15 +23,26 @@ class SlmDeviceInfo {
   final String activeProfile;
 
   const SlmDeviceInfo({
-    this.model = 'HBK 2255',
-    this.serialNumber = '2255-001928',
-    this.firmwareVersion = 'v2.4.1',
-    this.ipAddress = '192.168.137.178',
-    this.batteryPercent = 92,
+    required this.model,
+    required this.serialNumber,
+    required this.firmwareVersion,
+    required this.ipAddress,
+    this.batteryPercent = 100,
     this.isExternalPower = true,
-    this.storagePercent = 74,
-    this.activeProfile = 'SLM Basic',
+    this.storagePercent = 100,
+    this.activeProfile = 'Default',
   });
+
+  static const SlmDeviceInfo empty = SlmDeviceInfo(
+    model: 'No Instrument Connected',
+    serialNumber: 'None',
+    firmwareVersion: 'N/A',
+    ipAddress: '0.0.0.0',
+    batteryPercent: 0,
+    isExternalPower: false,
+    storagePercent: 0,
+    activeProfile: 'None',
+  );
 
   static const SlmDeviceInfo demo = SlmDeviceInfo(
     model: 'HBK 2255 (Simulated)',
@@ -41,6 +52,6 @@ class SlmDeviceInfo {
     batteryPercent: 100,
     isExternalPower: true,
     storagePercent: 88,
-    activeProfile: 'Standard Broadband',
+    activeProfile: 'Realistic Demo',
   );
 }

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hbkg/app.dart';
 import 'package:hbkg/core/constants/app_constants.dart';
 import 'package:hbkg/core/simulation/demo_engine.dart';
+import 'package:hbkg/features/common/artistic_badges.dart';
 
 void main() {
   testWidgets('HBKG Studio initial load and Dashboard smoke test',
@@ -19,26 +20,30 @@ void main() {
     // Verify Dashboard is the initial active screen
     expect(find.text('Dashboard'), findsAtLeast(1));
 
-    // Verify brand badge is rendered
-    expect(find.text(AppConstants.brandVisualHbkg), findsOneWidget);
+    // Verify artistic brand badges are rendered
+    expect(find.byType(ArtisticBrandBadge), findsAtLeast(2));
+
+    // Verify System | Dark | Light header toggle buttons are rendered
+    expect(find.text('System'), findsOneWidget);
+    expect(find.text('Dark'), findsOneWidget);
+    expect(find.text('Light'), findsOneWidget);
 
     // Verify acoustic tiles exist on Dashboard
     expect(find.text('LAF'), findsOneWidget);
     expect(find.text('LAS'), findsOneWidget);
     expect(find.text('LAeq'), findsOneWidget);
     expect(find.text('LAIeq - LAFeq'), findsOneWidget);
+    expect(find.text('LZeq'), findsOneWidget);
 
-    // Verify instrument label and dual branding are rendered
-    expect(find.text(AppConstants.brandVisualHbkg), findsOneWidget);
-    expect(find.text(AppConstants.brandVisualLegacy), findsOneWidget);
-    expect(find.text(AppConstants.defaultInstrumentLabel), findsAtLeast(1));
+    // Verify truthful offline identity when disconnected (no fake serial number)
+    expect(find.text('No Instrument Connected'), findsOneWidget);
+    expect(find.text('OFFLINE'), findsOneWidget);
   });
 
-  test('DemoEngine generates valid acoustic samples', () {
+  test('DemoEngine generates valid acoustic samples with realistic default', () {
     final engine = DemoEngine();
     engine.setProfile(DemoProfile.realistic);
 
-    // Trigger sample generation
     var sampleCount = 0;
     engine.onData = (data) {
       sampleCount++;
@@ -49,7 +54,6 @@ void main() {
     };
 
     engine.start();
-    // Verify profile and stop
     expect(engine.profile, equals(DemoProfile.realistic));
     expect(sampleCount, greaterThanOrEqualTo(0));
     engine.stop();

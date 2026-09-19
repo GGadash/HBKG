@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import '../constants/app_constants.dart';
 
 class SafetyInterlock {
+  /// When true (default per user directive), non-critical safe tasks (Level 2: Start/Pause, Marker, etc.)
+  /// execute immediately without popups. Level 3 (destructive/consequential) still prompts for confirmation.
+  static bool autoPermitSafeTasks = true;
+
   /// Evaluates an operation and executes it only if the requisite safety confirmations pass.
   static Future<bool> confirmAction({
     required BuildContext context,
@@ -14,6 +18,9 @@ class SafetyInterlock {
         return true;
 
       case SafetyLevel.level2SafeWrite:
+        if (autoPermitSafeTasks) {
+          return true; // Auto-permit safe non-critical operations
+        }
         return await _showSingleConfirmation(context, actionName, description);
 
       case SafetyLevel.level3Consequential:

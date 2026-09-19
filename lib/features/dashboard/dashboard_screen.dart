@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/app_state.dart';
-import '../../core/constants/app_constants.dart';
 import '../../core/session/session_manager.dart';
 import '../../theme/hbkg_style.dart';
 
@@ -22,13 +21,59 @@ class DashboardScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // Disconnected Offline Notice (if not connected and not demo)
+            if (appState.isOffline)
+              Card(
+                color: Colors.white.withValues(alpha: 0.04),
+                shape: RoundedRectangleBorder(
+                  side: const BorderSide(color: Colors.white24),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16.0),
+                  child: Row(
+                    children: [
+                      const CircleAvatar(
+                        backgroundColor: Colors.white12,
+                        child: Icon(Icons.sensors_off, color: Colors.white70),
+                      ),
+                      const SizedBox(width: 14),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Instrument Offline',
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'No physical HBK 2255 / B&K 2245 is currently connected. Go to Connection to link your instrument or visit Demo Studio for simulation.',
+                              style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.science_outlined, size: 16),
+                        label: const Text('Try Demo Studio'),
+                        onPressed: () => appState.activateDemoMode(),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+            if (appState.isOffline) const SizedBox(height: 12),
+
             // Top Status & Independent Local Logging Bar
             _buildControlToolbar(context, appState, sessionManager, accent),
 
             const SizedBox(height: 16),
 
             // Real-time Sound Level Bar Meter
-            _buildLevelBarMeter(context, data.laf, accent),
+            _buildLevelBarMeter(context, data.laf, accent, appState.isOffline),
 
             const SizedBox(height: 16),
 
@@ -50,7 +95,7 @@ class DashboardScreen extends StatelessWidget {
                       context,
                       title: 'LAF',
                       subtitle: 'Fast A-Weighted',
-                      value: data.laf.toStringAsFixed(1),
+                      value: appState.isOffline ? '--.-' : data.laf.toStringAsFixed(1),
                       unit: 'dB',
                       accentColor: accent,
                     ),
@@ -58,7 +103,7 @@ class DashboardScreen extends StatelessWidget {
                       context,
                       title: 'LAS',
                       subtitle: 'Slow A-Weighted',
-                      value: data.las.toStringAsFixed(1),
+                      value: appState.isOffline ? '--.-' : data.las.toStringAsFixed(1),
                       unit: 'dB',
                       accentColor: HbkgColors.blueSecondary,
                     ),
@@ -66,7 +111,7 @@ class DashboardScreen extends StatelessWidget {
                       context,
                       title: 'LCpeak',
                       subtitle: 'Peak C-Weighted',
-                      value: data.lcpeak.toStringAsFixed(1),
+                      value: appState.isOffline ? '--.-' : data.lcpeak.toStringAsFixed(1),
                       unit: 'dB',
                       accentColor: data.isOverload ? HbkgColors.redOverload : HbkgColors.amberWarning,
                       badge: data.isOverload ? 'OVERLOAD' : null,
@@ -75,7 +120,7 @@ class DashboardScreen extends StatelessWidget {
                       context,
                       title: 'LAeq',
                       subtitle: 'Equivalent Level',
-                      value: data.laeq.toStringAsFixed(1),
+                      value: appState.isOffline ? '--.-' : data.laeq.toStringAsFixed(1),
                       unit: 'dB',
                       accentColor: Colors.white,
                     ),
@@ -83,7 +128,7 @@ class DashboardScreen extends StatelessWidget {
                       context,
                       title: 'LCeq',
                       subtitle: 'C-Weighted Eq',
-                      value: data.lceq.toStringAsFixed(1),
+                      value: appState.isOffline ? '--.-' : data.lceq.toStringAsFixed(1),
                       unit: 'dB',
                       accentColor: HbkgColors.purpleTertiary,
                     ),
@@ -91,16 +136,16 @@ class DashboardScreen extends StatelessWidget {
                       context,
                       title: 'LCeq - LAeq',
                       subtitle: 'Low Freq Balance',
-                      value: data.lceqMinusLaeq.toStringAsFixed(1),
+                      value: appState.isOffline ? '--.-' : data.lceqMinusLaeq.toStringAsFixed(1),
                       unit: 'dB',
                       accentColor: Colors.cyanAccent,
                     ),
-                    // Impulsive prominence: LAIeq - LAFeq per user requirement
+                    // Impulsive prominence: LAIeq - LAFeq
                     _buildParameterTile(
                       context,
                       title: 'LAIeq - LAFeq',
                       subtitle: 'Impulsive Prominence',
-                      value: data.laieqMinusLafeq.toStringAsFixed(1),
+                      value: appState.isOffline ? '--.-' : data.laieqMinusLafeq.toStringAsFixed(1),
                       unit: 'dB',
                       accentColor: const Color(0xFFFF4081),
                     ),
@@ -108,7 +153,7 @@ class DashboardScreen extends StatelessWidget {
                       context,
                       title: 'LZeq',
                       subtitle: 'Linear / Zero Weighting',
-                      value: data.lzeq.toStringAsFixed(1),
+                      value: appState.isOffline ? '--.-' : data.lzeq.toStringAsFixed(1),
                       unit: 'dB',
                       accentColor: const Color(0xFFFFD54F),
                     ),
@@ -129,7 +174,7 @@ class DashboardScreen extends StatelessWidget {
                 title: const Text('1/3-Octave Frequency Analysis',
                     style: TextStyle(fontWeight: FontWeight.bold)),
                 subtitle: Text(
-                  'Active mode: ${appState.frequencyMode == FrequencyMode.extended ? "Extended (6.3Hz - 20kHz, 36 bands)" : (appState.frequencyMode == FrequencyMode.infraSound ? "Infra-sound (1Hz - 20kHz, 44 bands)" : "Normal (12.5Hz - 20kHz, 33 bands)")}. View live spectrum plot & band table in the Frequency Analysis tab.',
+                  'Active mode: ${appState.frequencyMode.name.toUpperCase()} (Extended: 6.3Hz - 20kHz, 36 bands default). Provenance: ${appState.dataProvenance}',
                   style: const TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
                 ),
                 trailing: const Icon(Icons.arrow_forward_ios, size: 14),
@@ -160,8 +205,12 @@ class DashboardScreen extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.sensors,
-                  color: accent,
+                  appState.isConnected
+                      ? Icons.sensors
+                      : (appState.isDemo ? Icons.science_outlined : Icons.sensors_off_outlined),
+                  color: appState.isConnected
+                      ? accent
+                      : (appState.isDemo ? HbkgColors.amberWarning : Colors.white38),
                 ),
                 const SizedBox(width: 8),
                 Column(
@@ -170,29 +219,47 @@ class DashboardScreen extends StatelessWidget {
                     Row(
                       children: [
                         Text(
-                          appState.deviceInfo.model,
+                          appState.isConnected
+                              ? appState.deviceInfo.model
+                              : (appState.isDemo ? 'HBK 2255 (Simulated)' : 'No Physical SLM Connected'),
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                         ),
-                        if (appState.isDemo) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: HbkgColors.amberWarning.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(3),
-                              border: Border.all(color: HbkgColors.amberWarning, width: 0.8),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: appState.isConnected
+                                ? accent.withValues(alpha: 0.15)
+                                : (appState.isDemo
+                                    ? HbkgColors.amberWarning.withValues(alpha: 0.15)
+                                    : Colors.white10),
+                            borderRadius: BorderRadius.circular(3),
+                            border: Border.all(
+                              color: appState.isConnected
+                                  ? accent
+                                  : (appState.isDemo ? HbkgColors.amberWarning : Colors.white24),
+                              width: 0.8,
                             ),
-                            child: const Text('Realistic Demo',
-                                style: TextStyle(
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.bold,
-                                    color: HbkgColors.amberWarning)),
                           ),
-                        ],
+                          child: Text(
+                            appState.dataProvenance,
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                              color: appState.isConnected
+                                  ? accent
+                                  : (appState.isDemo ? HbkgColors.amberWarning : Colors.white60),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                     Text(
-                      'Batt: ${appState.deviceInfo.batteryPercent}% | Setup: ${appState.deviceInfo.activeProfile}',
+                      appState.isConnected
+                          ? 'Serial: ${appState.deviceInfo.serialNumber} | Batt: ${appState.deviceInfo.batteryPercent}% | Setup: ${appState.deviceInfo.activeProfile}'
+                          : (appState.isDemo
+                              ? 'Simulation Generator Active'
+                              : 'Offline - Connect via Connection Tab'),
                       style: const TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
                     ),
                   ],
@@ -212,7 +279,7 @@ class DashboardScreen extends StatelessWidget {
                     ),
                     icon: const Icon(Icons.fiber_manual_record, size: 16),
                     label: const Text('Start Local Log', style: TextStyle(fontWeight: FontWeight.bold)),
-                    onPressed: () => sessionManager.startLogging(),
+                    onPressed: appState.isOffline ? null : () => sessionManager.startLogging(),
                   )
                 else ...[
                   if (isLogging)
@@ -256,9 +323,9 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildLevelBarMeter(BuildContext context, double level, Color accent) {
+  Widget _buildLevelBarMeter(BuildContext context, double level, Color accent, bool isOffline) {
     final clamped = level.clamp(20.0, 130.0);
-    final ratio = (clamped - 20.0) / 110.0;
+    final ratio = isOffline ? 0.0 : (clamped - 20.0) / 110.0;
 
     return Card(
       child: Padding(
@@ -271,9 +338,14 @@ class DashboardScreen extends StatelessWidget {
               children: [
                 const Text('SOUND LEVEL METER (LAF)',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.0)),
-                Text('${level.toStringAsFixed(1)} dB',
-                    style: TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.bold, color: accent)),
+                Text(
+                  isOffline ? '--.- dB' : '${level.toStringAsFixed(1)} dB',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: isOffline ? Colors.white38 : accent,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 8),

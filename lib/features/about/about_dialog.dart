@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/app_constants.dart';
 import '../../theme/hbkg_style.dart';
+import '../common/artistic_badges.dart';
 
 void showHbkgAboutDialog(BuildContext context) {
   final primaryColor = Theme.of(context).colorScheme.primary;
@@ -12,45 +14,11 @@ void showHbkgAboutDialog(BuildContext context) {
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          const Row(
             children: [
-              // Badge 1: HBK-G
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: primaryColor.withValues(alpha: 0.15),
-                  border: Border.all(color: primaryColor, width: 1.5),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  AppConstants.brandVisualHbkg,
-                  style: TextStyle(
-                    color: primaryColor,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              // Badge 2: H-B&K-G
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.08),
-                  border: Border.all(color: Colors.white38, width: 1.2),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: const Text(
-                  AppConstants.brandVisualLegacy,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-              ),
+              ArtisticBrandBadge(isLegacyVariant: false, fontSize: 16),
+              SizedBox(width: 8),
+              ArtisticBrandBadge(isLegacyVariant: true, fontSize: 13),
             ],
           ),
           const SizedBox(height: 10),
@@ -88,7 +56,7 @@ void showHbkgAboutDialog(BuildContext context) {
             ),
             const Divider(height: 20),
 
-            // Sponsor & Support Section
+            // Sponsor & Support Section (Clickable via url_launcher)
             Row(
               children: [
                 const Icon(Icons.favorite, color: Colors.pinkAccent, size: 16),
@@ -102,7 +70,7 @@ void showHbkgAboutDialog(BuildContext context) {
             const SizedBox(height: 8),
             _buildSponsorRow(
               context: ctx,
-              title: 'Ko-Fi Creator Page',
+              title: 'Ko-Fi Creator Page (Akila DJ)',
               url: AppConstants.sponsorUrlMain,
               subtitle: 'ko-fi.com/gadash',
             ),
@@ -145,41 +113,60 @@ Widget _buildSponsorRow({
   required String url,
   required String subtitle,
 }) {
-  return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-    decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.04),
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: Colors.white12),
-    ),
-    child: Row(
-      children: [
-        const Icon(Icons.coffee, color: Colors.amber, size: 18),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-              Text(subtitle, style: const TextStyle(fontSize: 11, color: HbkgColors.textSecondary)),
-            ],
+  return InkWell(
+    onTap: () async {
+      final uri = Uri.parse(url);
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+    },
+    borderRadius: BorderRadius.circular(8),
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.coffee, color: Colors.amber, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                Text(subtitle, style: const TextStyle(fontSize: 11, color: HbkgColors.blueSecondary)),
+              ],
+            ),
           ),
-        ),
-        IconButton(
-          icon: const Icon(Icons.copy, size: 16),
-          tooltip: 'Copy link',
-          onPressed: () {
-            Clipboard.setData(ClipboardData(text: url));
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Copied link: $url'),
-                duration: const Duration(seconds: 2),
-                behavior: SnackBarBehavior.floating,
-              ),
-            );
-          },
-        ),
-      ],
+          IconButton(
+            icon: const Icon(Icons.open_in_new, size: 16),
+            tooltip: 'Open link in browser',
+            onPressed: () async {
+              final uri = Uri.parse(url);
+              if (await canLaunchUrl(uri)) {
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
+              }
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.copy, size: 16),
+            tooltip: 'Copy link',
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: url));
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Copied link: $url'),
+                  duration: const Duration(seconds: 2),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            },
+          ),
+        ],
+      ),
     ),
   );
 }

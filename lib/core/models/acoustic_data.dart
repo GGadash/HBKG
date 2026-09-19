@@ -35,6 +35,25 @@ class AcousticData {
     this.isSimulated = false,
   });
 
+  static final AcousticData empty = AcousticData(
+    timestamp: DateTime.fromMillisecondsSinceEpoch(0),
+    elapsedSeconds: 0,
+    laf: 0.0,
+    las: 0.0,
+    lai: 0.0,
+    lcpeak: 0.0,
+    lzpeak: 0.0,
+    laeq: 0.0,
+    lafeq: 0.0,
+    laieq: 0.0,
+    lceq: 0.0,
+    lzeq: 0.0,
+    spectrum13Octave: const [],
+    isOverload: false,
+    isUnderRange: false,
+    isSimulated: false,
+  );
+
   // Derived acoustic parameters
   double get lceqMinusLaeq => lceq - laeq;
   double get laieqMinusLafeq => laieq - lafeq; // Prominence of impulsive noise
