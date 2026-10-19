@@ -5,7 +5,12 @@ import 'package:hbkg/core/constants/app_constants.dart';
 import 'package:hbkg/core/simulation/demo_engine.dart';
 import 'package:hbkg/features/common/artistic_badges.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({'hbkg_disclaimer_accepted_v1': true});
+  });
   testWidgets('HBKG Studio initial load and Dashboard smoke test',
       (WidgetTester tester) async {
     // Set a large enough surface size so desktop navigation rail renders
@@ -31,9 +36,12 @@ void main() {
     // Verify acoustic tiles exist on Dashboard
     expect(find.text('LAF'), findsOneWidget);
     expect(find.text('LAS'), findsOneWidget);
-    expect(find.text('LAeq'), findsOneWidget);
+    expect(find.text('LAeq (Meas)'), findsOneWidget);
+    expect(find.text('LAeq,t (Curr)'), findsOneWidget);
+    expect(find.text('LCpeak (Meas)'), findsOneWidget);
+    expect(find.text('LCpeak,1s (Curr)'), findsOneWidget);
     expect(find.text('LAIeq - LAFeq'), findsOneWidget);
-    expect(find.text('LZeq'), findsOneWidget);
+    expect(find.text('LZeq (Meas)'), findsOneWidget);
 
     // Verify truthful offline identity when disconnected (no fake serial number)
     expect(find.text('No Instrument Connected'), findsOneWidget);
@@ -58,4 +66,28 @@ void main() {
     expect(sampleCount, greaterThanOrEqualTo(0));
     engine.stop();
   });
+
+  testWidgets('Dashboard 1/3-Octave card button navigates to Frequency tab',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(const HbkgApp());
+    await tester.pump();
+
+    // Find the 1/3-Octave Frequency Analysis card button on Dashboard
+    final freqCardFinder = find.text('1/3-Octave Frequency Analysis');
+    expect(freqCardFinder, findsOneWidget);
+
+    await tester.ensureVisible(freqCardFinder);
+    await tester.pumpAndSettle();
+
+    await tester.tap(freqCardFinder);
+    await tester.pumpAndSettle();
+
+    // Verify navigation occurred and Frequency Analysis Report toolbar is visible
+    expect(find.text('1/3-OCTAVE FREQUENCY ANALYSIS'), findsOneWidget);
+  });
 }
+

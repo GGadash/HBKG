@@ -4,7 +4,7 @@ class AppConstants {
   static const String appFullName =
       'HBKG - SLM Remote Desktop Studio for Open API of HBK 2255 & B&K 2245, by Gadash';
   static const String appAuthor = 'Gadash (Akila DJ)';
-  static const String appVersion = '1.5.0';
+  static const String appVersion = '2.0.0';
 
   // Artistic/Visual brand variants
   static const String brandVisualHbkg = 'HBK-G';
@@ -16,16 +16,24 @@ class AppConstants {
   static const String defaultInstrumentLabel = 'HBK 2255 / B&K 2245';
 
   // Sponsor & Support Links
+  static const String developerGithub = 'https://github.com/GGadash/';
   static const String sponsorUrlMain = 'https://ko-fi.com/gadash';
   static const String sponsorUrlProject = 'https://ko-fi.com/s/06caf1c2f0';
 
   // Default network hints (strictly fallback/hints, never hardcoded)
-  static const String defaultHintIp = '192.168.137.178';
+  static const String defaultHintIp = '192.168.137.214';
+  static const String defaultApModeIp = '192.168.1.1';
+  static const String defaultUsbIp = '192.168.137.178';
   static const int defaultHttpPort = 80;
 
   // Session and Table Limits
   static const int maxVisibleTableRows = 999;
   static const Duration liveUpdateInterval = Duration(milliseconds: 100);
+
+  // Responsive Breakpoints (Material Design 3)
+  static const double mobileBreakpoint = 600.0;
+  static const double tabletBreakpoint = 840.0;
+  static const double desktopBreakpoint = 950.0;
 }
 
 enum SafetyLevel {

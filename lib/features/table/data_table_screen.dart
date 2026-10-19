@@ -1,22 +1,38 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../../core/app_state.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/models/app_metadata.dart';
 import '../../core/session/session_manager.dart';
 import '../../theme/hbkg_style.dart';
+import '../metadata/metadata_dialog.dart';
+import 'widgets/mobile_data_table_view.dart';
 
 class DataTableScreen extends StatelessWidget {
   const DataTableScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final sessionManager = context.watch<SessionManager>();
-    final rows = sessionManager.liveTableRows;
-    final timeFormat = DateFormat('HH:mm:ss.S');
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isPhoneLandscape = constraints.maxHeight < 500 && constraints.maxWidth < AppConstants.desktopBreakpoint;
+        final isMobile = constraints.maxWidth < AppConstants.mobileBreakpoint || isPhoneLandscape;
 
-    return Scaffold(
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
+        if (isMobile) {
+          return const MobileDataTableView();
+        }
+
+        final appState = context.watch<AppState>();
+        final sessionManager = context.watch<SessionManager>();
+        final meta = appState.metadata;
+        final selected = meta.selectedFields;
+        final rows = sessionManager.liveTableRows;
+        final timeFormat = DateFormat('HH:mm:ss.S');
+
+        return Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -52,6 +68,13 @@ class DataTableScreen extends StatelessWidget {
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                    icon: const Icon(Icons.view_column_outlined, size: 14),
+                    label: const Text('Columns & Metadata', style: TextStyle(fontSize: 11)),
+                    onPressed: () => showMetadataDialog(context),
+                  ),
                 ],
               ),
             ),
@@ -62,16 +85,16 @@ class DataTableScreen extends StatelessWidget {
             Expanded(
               child: Card(
                 child: rows.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.table_chart_outlined, size: 48, color: HbkgColors.textMuted),
-                            SizedBox(height: 12),
-                            Text('No logged measurement rows yet.'),
-                            SizedBox(height: 4),
+                            const Icon(Icons.table_chart_outlined, size: 48, color: HbkgColors.textMuted),
+                            const SizedBox(height: 12),
+                            const Text('No logged measurement rows yet.'),
+                            const SizedBox(height: 4),
                             Text('Click "Start Local Log" on the Dashboard to record data.',
-                                style: TextStyle(color: HbkgColors.textSecondary, fontSize: 12)),
+                                style: TextStyle(color: HbkgColors.adaptiveTextSecondary(context), fontSize: 12)),
                           ],
                         ),
                       )
@@ -86,15 +109,23 @@ class DataTableScreen extends StatelessWidget {
                               dataRowMaxHeight: 38,
                               horizontalMargin: 12,
                               columnSpacing: 20,
-                              columns: const [
-                                DataColumn(label: Text('Time', style: TextStyle(fontWeight: FontWeight.bold))),
-                                DataColumn(label: Text('Elapsed (s)', style: TextStyle(fontWeight: FontWeight.bold))),
-                                DataColumn(label: Text('LAF (dB)', style: TextStyle(fontWeight: FontWeight.bold))),
-                                DataColumn(label: Text('LAS (dB)', style: TextStyle(fontWeight: FontWeight.bold))),
-                                DataColumn(label: Text('LCpeak (dB)', style: TextStyle(fontWeight: FontWeight.bold))),
-                                DataColumn(label: Text('LAeq (dB)', style: TextStyle(fontWeight: FontWeight.bold))),
-                                DataColumn(label: Text('LCeq (dB)', style: TextStyle(fontWeight: FontWeight.bold))),
-                                DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
+                              columns: [
+                                const DataColumn(label: Text('Time', style: TextStyle(fontWeight: FontWeight.bold))),
+                                const DataColumn(label: Text('Elapsed (s)', style: TextStyle(fontWeight: FontWeight.bold))),
+                                if (selected.contains(MetadataField.project))
+                                  const DataColumn(label: Text('Project', style: TextStyle(fontWeight: FontWeight.bold))),
+                                if (selected.contains(MetadataField.location))
+                                  const DataColumn(label: Text('Location', style: TextStyle(fontWeight: FontWeight.bold))),
+                                if (selected.contains(MetadataField.operator))
+                                  const DataColumn(label: Text('Operator', style: TextStyle(fontWeight: FontWeight.bold))),
+                                if (selected.contains(MetadataField.gps))
+                                  const DataColumn(label: Text('GPS', style: TextStyle(fontWeight: FontWeight.bold))),
+                                const DataColumn(label: Text('LAF (dB)', style: TextStyle(fontWeight: FontWeight.bold))),
+                                const DataColumn(label: Text('LAS (dB)', style: TextStyle(fontWeight: FontWeight.bold))),
+                                const DataColumn(label: Text('LCpeak (dB)', style: TextStyle(fontWeight: FontWeight.bold))),
+                                const DataColumn(label: Text('LAeq (dB)', style: TextStyle(fontWeight: FontWeight.bold))),
+                                const DataColumn(label: Text('LCeq (dB)', style: TextStyle(fontWeight: FontWeight.bold))),
+                                const DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
                               ],
                               rows: rows.map((row) {
                                 return DataRow(
@@ -103,6 +134,15 @@ class DataTableScreen extends StatelessWidget {
                                         style: const TextStyle(fontFamily: 'monospace', fontSize: 12))),
                                     DataCell(Text(row.elapsedSeconds.toStringAsFixed(1),
                                         style: const TextStyle(fontFamily: 'monospace', fontSize: 12))),
+                                    if (selected.contains(MetadataField.project))
+                                      DataCell(Text(meta.project, style: const TextStyle(fontSize: 12))),
+                                    if (selected.contains(MetadataField.location))
+                                      DataCell(Text(meta.location, style: const TextStyle(fontSize: 12))),
+                                    if (selected.contains(MetadataField.operator))
+                                      DataCell(Text(meta.operator, style: const TextStyle(fontSize: 12))),
+                                    if (selected.contains(MetadataField.gps))
+                                      DataCell(Text(meta.gpsShort,
+                                          style: const TextStyle(fontFamily: 'monospace', fontSize: 11))),
                                     DataCell(Text(row.laf.toStringAsFixed(1),
                                         style: const TextStyle(
                                             fontFamily: 'monospace',
@@ -153,5 +193,7 @@ class DataTableScreen extends StatelessWidget {
         ),
       ),
     );
-  }
+  },
+);
+}
 }

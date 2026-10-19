@@ -30,7 +30,7 @@ class SessionManager extends ChangeNotifier {
   int get totalRowsLoggedOnDisk => _totalRowsLoggedOnDisk;
   bool get hasTruncatedRows => _totalRowsLoggedOnDisk > AppConstants.maxVisibleTableRows;
 
-  Future<void> initDatabase() async {
+  Future<void> initDatabase({bool inMemory = false}) async {
     if (kIsWeb) return;
     if (_db != null) return;
 
@@ -40,12 +40,16 @@ class SessionManager extends ChangeNotifier {
     }
 
     try {
-      final docsDir = await getApplicationDocumentsDirectory();
-      final dbPath = p.join(docsDir.path, 'HBKG', 'hbkg_sessions.db');
-
-      final file = File(dbPath);
-      if (!await file.parent.exists()) {
-        await file.parent.create(recursive: true);
+      final String dbPath;
+      if (inMemory) {
+        dbPath = inMemoryDatabasePath;
+      } else {
+        final docsDir = await getApplicationDocumentsDirectory();
+        dbPath = p.join(docsDir.path, 'HBKG', 'hbkg_sessions.db');
+        final file = File(dbPath);
+        if (!await file.parent.exists()) {
+          await file.parent.create(recursive: true);
+        }
       }
 
       _db = await openDatabase(
@@ -60,16 +64,16 @@ class SessionManager extends ChangeNotifier {
               elapsed_seconds REAL NOT NULL,
               laf REAL NOT NULL,
               las REAL NOT NULL,
-            lcpeak REAL NOT NULL,
-            lzpeak REAL NOT NULL,
-            laeq REAL NOT NULL,
-            lceq REAL NOT NULL,
-            lzeq REAL NOT NULL,
-            spectrum TEXT,
-            is_overload INTEGER,
-            is_simulated INTEGER
-          )
-        ''');
+              lcpeak REAL NOT NULL,
+              lzpeak REAL NOT NULL,
+              laeq REAL NOT NULL,
+              lceq REAL NOT NULL,
+              lzeq REAL NOT NULL,
+              spectrum TEXT,
+              is_overload INTEGER,
+              is_simulated INTEGER
+            )
+          ''');
         },
       );
     } catch (e) {
@@ -77,8 +81,15 @@ class SessionManager extends ChangeNotifier {
     }
   }
 
-  Future<void> startLogging({String? customSessionName}) async {
-    await initDatabase();
+  Future<void> closeDatabase() async {
+    await _db?.close();
+    _db = null;
+  }
+
+  Future<void> startLogging({String? customSessionName, bool inMemory = false, bool skipDatabase = false}) async {
+    if (!skipDatabase) {
+      await initDatabase(inMemory: inMemory);
+    }
     _currentSessionId = customSessionName ??
         'Session_${DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first}';
     _sessionStartTime = DateTime.now();
@@ -118,22 +129,24 @@ class SessionManager extends ChangeNotifier {
         _liveTableRows.removeLast();
       }
 
-      // Write to SQLite asynchronously in background
-      _db?.insert('measurements', {
-        'session_id': _currentSessionId ?? 'Default',
-        'timestamp': data.timestamp.toIso8601String(),
-        'elapsed_seconds': data.elapsedSeconds,
-        'laf': data.laf,
-        'las': data.las,
-        'lcpeak': data.lcpeak,
-        'lzpeak': data.lzpeak,
-        'laeq': data.laeq,
-        'lceq': data.lceq,
-        'lzeq': data.lzeq,
-        'spectrum': data.spectrum13Octave.join(','),
-        'is_overload': data.isOverload ? 1 : 0,
-        'is_simulated': data.isSimulated ? 1 : 0,
-      });
+      // Write to SQLite asynchronously in background when DB is active
+      if (_db != null) {
+        _db?.insert('measurements', {
+          'session_id': _currentSessionId ?? 'Default',
+          'timestamp': data.timestamp.toIso8601String(),
+          'elapsed_seconds': data.elapsedSeconds,
+          'laf': data.laf,
+          'las': data.las,
+          'lcpeak': data.lcpeak,
+          'lzpeak': data.lzpeak,
+          'laeq': data.laeq,
+          'lceq': data.lceq,
+          'lzeq': data.lzeq,
+          'spectrum': data.spectrum13Octave.join(','),
+          'is_overload': data.isOverload ? 1 : 0,
+          'is_simulated': data.isSimulated ? 1 : 0,
+        });
+      }
 
       notifyListeners();
     }

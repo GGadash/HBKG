@@ -11,7 +11,7 @@ class ArtisticBrandBadge extends StatelessWidget {
   const ArtisticBrandBadge({
     super.key,
     this.isLegacyVariant = false,
-    this.fontSize = 14,
+    this.fontSize = 15,
     this.customColor,
     this.withBackground = true,
   });
@@ -20,8 +20,13 @@ class ArtisticBrandBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final primaryColor = customColor ?? theme.colorScheme.primary;
-    final textColor = isLegacyVariant ? Colors.white.withValues(alpha: 0.9) : primaryColor;
-    final subCharColor = isLegacyVariant ? Colors.white60 : primaryColor.withValues(alpha: 0.7);
+    final isDark = theme.brightness == Brightness.dark;
+    final textColor = isLegacyVariant
+        ? (isDark ? Colors.white.withValues(alpha: 0.9) : const Color(0xFF0F172A))
+        : primaryColor;
+    final subCharColor = isLegacyVariant
+        ? (isDark ? Colors.white60 : const Color(0xFF475569))
+        : primaryColor.withValues(alpha: 0.7);
 
     final badgeChild = isLegacyVariant
         ? _buildLegacyText(textColor, subCharColor)
@@ -35,12 +40,12 @@ class ArtisticBrandBadge extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: fontSize * 0.5, vertical: fontSize * 0.2),
       decoration: BoxDecoration(
         color: isLegacyVariant
-            ? Colors.white.withValues(alpha: 0.07)
+            ? (isDark ? Colors.white.withValues(alpha: 0.07) : const Color(0xFFF1F5F9))
             : primaryColor.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(fontSize * 0.35),
         border: Border.all(
           color: isLegacyVariant
-              ? Colors.white.withValues(alpha: 0.25)
+              ? (isDark ? Colors.white.withValues(alpha: 0.25) : const Color(0xFFCBD5E1))
               : primaryColor.withValues(alpha: 0.8),
           width: 1.2,
         ),
@@ -58,7 +63,7 @@ class ArtisticBrandBadge extends StatelessWidget {
     );
   }
 
-  /// Modern: HBK-G (with smaller hyphen '-')
+  /// Modern: HBK-G (with smaller, narrower hyphen '-' vertically centered)
   Widget _buildModernText(Color primary, Color sub) {
     return RichText(
       text: TextSpan(
@@ -75,13 +80,13 @@ class ArtisticBrandBadge extends StatelessWidget {
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1.5),
-              child: Text(
-                '—', // em/en dash or hyphen rendered smaller
-                style: TextStyle(
+              padding: const EdgeInsets.symmetric(horizontal: 2.0),
+              child: Container(
+                width: fontSize * 0.26,
+                height: (fontSize * 0.09).clamp(1.5, 3.0),
+                decoration: BoxDecoration(
                   color: sub,
-                  fontWeight: FontWeight.w800,
-                  fontSize: fontSize * 0.65,
+                  borderRadius: BorderRadius.circular(1.0),
                 ),
               ),
             ),
@@ -91,7 +96,7 @@ class ArtisticBrandBadge extends StatelessWidget {
             style: TextStyle(
               color: primary,
               fontWeight: FontWeight.w900,
-              fontSize: fontSize * 1.08,
+              fontSize: fontSize * 1.06,
               letterSpacing: 1.0,
             ),
           ),
@@ -100,7 +105,7 @@ class ArtisticBrandBadge extends StatelessWidget {
     );
   }
 
-  /// Legacy: H-B&K-G (with smaller hyphens and ampersand '&')
+  /// Legacy: H-B&K-G (with centered narrow hyphens and vertically centered ampersand '&')
   Widget _buildLegacyText(Color primary, Color sub) {
     return RichText(
       text: TextSpan(
@@ -116,13 +121,13 @@ class ArtisticBrandBadge extends StatelessWidget {
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1.0),
-              child: Text(
-                '-',
-                style: TextStyle(
+              padding: const EdgeInsets.symmetric(horizontal: 1.5),
+              child: Container(
+                width: fontSize * 0.24,
+                height: (fontSize * 0.09).clamp(1.5, 3.0),
+                decoration: BoxDecoration(
                   color: sub,
-                  fontWeight: FontWeight.bold,
-                  fontSize: fontSize * 0.6,
+                  borderRadius: BorderRadius.circular(1.0),
                 ),
               ),
             ),
@@ -139,12 +144,16 @@ class ArtisticBrandBadge extends StatelessWidget {
             alignment: PlaceholderAlignment.middle,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 1.0),
-              child: Text(
-                '&',
-                style: TextStyle(
-                  color: sub,
-                  fontWeight: FontWeight.w900,
-                  fontSize: fontSize * 0.62,
+              child: Transform.translate(
+                offset: Offset(0, fontSize * 0.05),
+                child: Text(
+                  '&',
+                  style: TextStyle(
+                    color: sub,
+                    fontWeight: FontWeight.w900,
+                    fontSize: fontSize * 0.62,
+                    height: 1.0,
+                  ),
                 ),
               ),
             ),
@@ -160,13 +169,13 @@ class ArtisticBrandBadge extends StatelessWidget {
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1.0),
-              child: Text(
-                '-',
-                style: TextStyle(
+              padding: const EdgeInsets.symmetric(horizontal: 1.5),
+              child: Container(
+                width: fontSize * 0.24,
+                height: (fontSize * 0.09).clamp(1.5, 3.0),
+                decoration: BoxDecoration(
                   color: sub,
-                  fontWeight: FontWeight.bold,
-                  fontSize: fontSize * 0.6,
+                  borderRadius: BorderRadius.circular(1.0),
                 ),
               ),
             ),

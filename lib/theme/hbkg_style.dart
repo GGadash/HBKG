@@ -20,6 +20,13 @@ class HbkgColors {
   static const Color textSecondary = Color(0xFFA0A6B2);
   static const Color textMuted = Color(0xFF6B7280);
 
+  // Theme-adaptive text colors
+  static Color adaptiveTextPrimary(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? textPrimary : const Color(0xFF0F172A);
+
+  static Color adaptiveTextSecondary(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? textSecondary : const Color(0xFF475569);
+
   // Virtual SLM Display Palette
   static const Color slmLcdBg = Color(0xFF0A0C0E);
   static const Color slmLcdText = Color(0xFFFFFFFF);

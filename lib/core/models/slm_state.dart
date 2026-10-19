@@ -1,8 +1,29 @@
 enum SlmMeasurementState {
-  idle,
-  measuring,
+  /// Standby, empty measurement buffer, ready for new measurement ("Activated")
+  activated,
+
+  /// Actively measuring, accumulating integrated LZeq/LAeq ("Running")
+  running,
+
+  /// Measurement paused, can be resumed, static cumulative metrics ("Paused")
   paused,
-  stopped,
+
+  /// Measurement stopped, completed measurement results loaded and visible on screen ("ResultMeasured")
+  resultMeasured;
+
+  // Backward-compatible aliases:
+  static const SlmMeasurementState idle = SlmMeasurementState.activated;
+  static const SlmMeasurementState measuring = SlmMeasurementState.running;
+  static const SlmMeasurementState stopped = SlmMeasurementState.resultMeasured;
+
+  bool get isMeasuring => this == SlmMeasurementState.running;
+  bool get isPaused => this == SlmMeasurementState.paused;
+  bool get isResultMeasured => this == SlmMeasurementState.resultMeasured;
+  bool get isActivated => this == SlmMeasurementState.activated;
+  bool get hasLoadedResults =>
+      this == SlmMeasurementState.resultMeasured ||
+      this == SlmMeasurementState.paused ||
+      this == SlmMeasurementState.running;
 }
 
 enum ConnectionStatus {

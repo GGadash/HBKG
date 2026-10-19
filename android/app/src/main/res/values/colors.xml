@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Adaptive Icon Background: Deep Slate -->
+    <color name="ic_launcher_background">#0F172A</color>
+
+    <!-- Splash Screen Background: Dark Acoustic Charcoal -->
+    <color name="splash_background">#0A0F1D</color>
+    <color name="hbkg_green">#22C55E</color>
+</resources>

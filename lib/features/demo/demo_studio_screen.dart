@@ -3,32 +3,120 @@ import 'package:provider/provider.dart';
 import '../../core/app_state.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/models/acoustic_data.dart';
+import '../../core/utils/file_naming.dart';
 import '../../theme/hbkg_style.dart';
+import '../frequency/widgets/octave_analysis_report.dart';
 
-class DemoStudioScreen extends StatelessWidget {
+class DemoStudioScreen extends StatefulWidget {
   const DemoStudioScreen({super.key});
+
+  @override
+  State<DemoStudioScreen> createState() => _DemoStudioScreenState();
+}
+
+class _DemoStudioScreenState extends State<DemoStudioScreen> {
+  // Isolated Simulated Demo Files Catalog
+  late List<Map<String, String>> _demoFiles;
+
+  @override
+  void initState() {
+    super.initState();
+    _initDemoFiles();
+  }
+
+  void _initDemoFiles() {
+    final now = DateTime.now();
+    _demoFiles = [
+      {
+        'name': FileNamingService.generateFileName(
+          prefix: 'HBKG',
+          type: 'Simulated_Session',
+          project: 'TrafficStudy',
+          location: 'EastAvenue',
+          extension: 'bkz',
+          timestamp: DateTime(now.year, now.month, now.day, 1, 7, 54),
+        ),
+        'date': 'Today, 01:07',
+        'duration': '01:15:00',
+        'size': '3.8 MB',
+        'profile': 'Realistic',
+      },
+      {
+        'name': FileNamingService.generateFileName(
+          prefix: 'HBKG',
+          type: 'Simulated_Session',
+          project: 'FactoryPlant',
+          location: 'TurbineHall',
+          extension: 'bkz',
+          timestamp: now.subtract(const Duration(days: 1, hours: 3)),
+        ),
+        'date': 'Yesterday, 22:14',
+        'duration': '00:45:00',
+        'size': '2.1 MB',
+        'profile': 'Event-based',
+      },
+      {
+        'name': FileNamingService.generateFileName(
+          prefix: 'HBKG',
+          type: 'Simulated_Session',
+          project: 'BaselineNight',
+          location: 'BoundaryNorth',
+          extension: 'bkz',
+          timestamp: now.subtract(const Duration(days: 2, hours: 6)),
+        ),
+        'date': '2 days ago, 04:30',
+        'duration': '08:00:00',
+        'size': '19.4 MB',
+        'profile': 'Smooth Pink Noise',
+      },
+    ];
+  }
+
+  void _generateNewDemoFile(AppState appState) {
+    final now = DateTime.now();
+    final profileName = appState.demoEngine.profile.name;
+    final projectName = appState.metadata.project.isNotEmpty
+        ? appState.metadata.project
+        : 'DemoSurvey';
+    final locationName = appState.metadata.location.isNotEmpty
+        ? appState.metadata.location
+        : 'Station1';
+
+    final fileName = FileNamingService.generateFileName(
+      prefix: 'HBKG',
+      type: 'Simulated_Session',
+      project: projectName,
+      location: locationName,
+      extension: 'bkz',
+      timestamp: now,
+    );
+
+    setState(() {
+      _demoFiles.insert(0, {
+        'name': fileName,
+        'date': 'Just now',
+        'duration': '${(appState.demoData.elapsedSeconds / 60).toStringAsFixed(0)} min',
+        'size': '1.2 MB',
+        'profile': profileName[0].toUpperCase() + profileName.substring(1),
+      });
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Generated new simulated session file: $fileName'),
+        backgroundColor: HbkgColors.greenLive,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final appState = context.watch<AppState>();
     final theme = Theme.of(context);
     final accent = theme.colorScheme.primary;
+    final isDark = theme.brightness == Brightness.dark;
     final data = appState.demoData;
     final engine = appState.demoEngine;
-
-    // Frequencies for spectrum display
-    List<String> frequencies;
-    switch (appState.frequencyMode) {
-      case FrequencyMode.infraSound:
-        frequencies = AcousticData.infraSoundFrequencies;
-        break;
-      case FrequencyMode.extended:
-        frequencies = AcousticData.extendedFrequencies;
-        break;
-      case FrequencyMode.normal:
-        frequencies = AcousticData.normalFrequencies;
-        break;
-    }
 
     return Scaffold(
       body: SingleChildScrollView(
@@ -36,7 +124,7 @@ class DemoStudioScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Header Banner: Explaining Demo Studio Isolation
+            // Header Banner: Explaining Demo Studio Isolation & Global Toggle
             Card(
               color: HbkgColors.amberWarning.withValues(alpha: 0.1),
               shape: RoundedRectangleBorder(
@@ -63,8 +151,11 @@ class DemoStudioScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            'Generates realistic acoustic profiles for offline exploration and evaluation. Main app views remain clean and unpolluted by simulated data.',
-                            style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.8)),
+                            'Generates realistic acoustic profiles for offline exploration and testing. Simulated files and runs are completely isolated from physical SLM internal storage.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isDark ? Colors.white.withValues(alpha: 0.8) : const Color(0xFF334155),
+                            ),
                           ),
                         ],
                       ),
@@ -93,28 +184,55 @@ class DemoStudioScreen extends StatelessWidget {
 
             const SizedBox(height: 16),
 
-            // Simulator Profile & Generator Controls
+            // Simulation Engine Controls & Parameters
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16.0),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Simulation Parameters',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Simulation Parameters & Generator Controls',
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        ),
+                        // Primary Engine Start / Stop Trigger
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: engine.isRunning ? HbkgColors.greenLive : HbkgColors.blueSecondary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          ),
+                          icon: Icon(engine.isRunning ? Icons.pause_circle_outline : Icons.play_circle_outline, size: 18),
+                          label: Text(
+                            engine.isRunning ? 'Pause Simulation Engine' : 'Start Simulation Demo',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                          onPressed: () {
+                            setState(() {
+                              if (engine.isRunning) {
+                                engine.stop();
+                              } else {
+                                engine.start();
+                              }
+                            });
+                          },
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                     Wrap(
                       spacing: 16,
                       runSpacing: 12,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        // Profile Selector (Realistic default)
+                        // Profile Selector
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Text('Acoustic Profile: ', style: TextStyle(fontSize: 12)),
+                            const Text('Acoustic Profile: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                             const SizedBox(width: 6),
                             SegmentedButton<DemoProfile>(
                               style: const ButtonStyle(visualDensity: VisualDensity.compact),
@@ -125,7 +243,7 @@ class DemoStudioScreen extends StatelessWidget {
                                 ),
                                 ButtonSegment(
                                   value: DemoProfile.smooth,
-                                  label: Text('Smooth Pink Noise'),
+                                  label: Text('Smooth Pink'),
                                 ),
                                 ButtonSegment(
                                   value: DemoProfile.eventBased,
@@ -144,7 +262,7 @@ class DemoStudioScreen extends StatelessWidget {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Text('Frequency Mode: ', style: TextStyle(fontSize: 12)),
+                            const Text('Frequency Mode: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                             const SizedBox(width: 6),
                             SegmentedButton<FrequencyMode>(
                               style: const ButtonStyle(visualDensity: VisualDensity.compact),
@@ -170,7 +288,7 @@ class DemoStudioScreen extends StatelessWidget {
                           ],
                         ),
 
-                        // Lightweight Summary Save
+                        // Quick Summary Save
                         OutlinedButton.icon(
                           icon: const Icon(Icons.save_alt, size: 16),
                           label: const Text('Save Demo Summary'),
@@ -199,7 +317,7 @@ class DemoStudioScreen extends StatelessWidget {
                   children: [
                     _buildDemoTile('LAF (Simulated)', data.laf.toStringAsFixed(1), 'dB', accent),
                     _buildDemoTile('LAS (Simulated)', data.las.toStringAsFixed(1), 'dB', HbkgColors.blueSecondary),
-                    _buildDemoTile('LAeq (Simulated)', data.laeq.toStringAsFixed(1), 'dB', Colors.white),
+                    _buildDemoTile('LAeq (Simulated)', data.laeq.toStringAsFixed(1), 'dB', HbkgColors.adaptiveTextPrimary(context)),
                     _buildDemoTile('LCpeak (Simulated)', data.lcpeak.toStringAsFixed(1), 'dB', HbkgColors.amberWarning),
                     _buildDemoTile('LCeq - LAeq', data.lceqMinusLaeq.toStringAsFixed(1), 'dB', Colors.cyanAccent),
                     _buildDemoTile('LAIeq - LAFeq', data.laieqMinusLafeq.toStringAsFixed(1), 'dB', const Color(0xFFFF4081)),
@@ -212,62 +330,161 @@ class DemoStudioScreen extends StatelessWidget {
 
             const SizedBox(height: 16),
 
-            // Simulated 1/3 Octave Spectrum Preview
+            // Isolated Simulated Demo Files Catalog Section
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16.0),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'Simulated 1/3-Octave Spectrum Distribution',
-                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Simulated Demo Files Catalog (Isolated from SLM)',
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Demo session files saved with strict timestamp formatting (yyyy-MM-dd_HHhMMsSS).',
+                              style: TextStyle(fontSize: 12, color: HbkgColors.adaptiveTextSecondary(context)),
+                            ),
+                          ],
                         ),
-                        Text(
-                          'LAeq: ${data.laeq.toStringAsFixed(1)} dB | LZeq: ${data.lzeq.toStringAsFixed(1)} dB',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white70),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: accent,
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('Generate New Demo File'),
+                          onPressed: () => _generateNewDemoFile(appState),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 160,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: List.generate(frequencies.length, (idx) {
-                          final val = idx < data.spectrum13Octave.length ? data.spectrum13Octave[idx] : 45.0;
-                          final heightRatio = (val / 110.0).clamp(0.05, 1.0);
-
-                          return Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 1.0),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  FractionallySizedBox(
-                                    heightFactor: heightRatio,
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        color: accent.withValues(alpha: 0.8),
-                                        borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  if (idx % 3 == 0)
-                                    Text(
-                                      frequencies[idx],
-                                      style: const TextStyle(fontSize: 7, color: HbkgColors.textMuted),
-                                    ),
-                                ],
-                              ),
+                    const Divider(height: 20),
+                    if (_demoFiles.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(24.0),
+                        child: Center(
+                          child: Text(
+                            'No simulated demo files. Click "Generate New Demo File" to create one.',
+                            style: TextStyle(color: HbkgColors.adaptiveTextSecondary(context), fontSize: 13),
+                          ),
+                        ),
+                      )
+                    else
+                      ListView.separated(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: _demoFiles.length,
+                        separatorBuilder: (ctx, idx) => const Divider(height: 1),
+                        itemBuilder: (ctx, idx) {
+                          final file = _demoFiles[idx];
+                          return ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                            leading: CircleAvatar(
+                              backgroundColor: isDark ? HbkgColors.darkBorder : const Color(0xFFE2E8F0),
+                              child: const Icon(Icons.science_outlined, color: HbkgColors.amberWarning),
+                            ),
+                            title: Text(
+                              file['name']!,
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'monospace', fontSize: 12.5),
+                            ),
+                            subtitle: Text(
+                              'Date: ${file['date']} | Duration: ${file['duration']} | Size: ${file['size']} | Profile: ${file['profile']}',
+                              style: TextStyle(fontSize: 11.5, color: HbkgColors.adaptiveTextSecondary(context)),
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.download_outlined),
+                                  tooltip: 'Export / Download simulated file',
+                                  onPressed: () {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Exported ${file['name']} to local folder.')),
+                                    );
+                                  },
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline, color: HbkgColors.redOverload),
+                                  tooltip: 'Remove from Demo Studio',
+                                  onPressed: () {
+                                    setState(() {
+                                      _demoFiles.removeAt(idx);
+                                    });
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Removed ${file['name']} from Demo Studio.')),
+                                    );
+                                  },
+                                ),
+                              ],
                             ),
                           );
-                        }),
+                        },
                       ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // Mirrored 1/3-Octave Band Spectrum & Table (Matching FrequencyAnalysisScreen & PDF)
+            Card(
+              color: isDark ? const Color(0xFF131822) : const Color(0xFFF8FAFC),
+              shape: RoundedRectangleBorder(
+                side: BorderSide(
+                  color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
+                ),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.equalizer, size: 18, color: HbkgColors.blueSecondary),
+                            SizedBox(width: 8),
+                            Text(
+                              'Mirrored 1/3-Octave Analysis (Simulated Data)',
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: HbkgColors.amberWarning.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'Demo Studio Isolation',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: HbkgColors.amberWarning),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Renders the exact same interactive chart, cursor box, NR rating, and data table!
+                    OctaveAnalysisReportWidget(
+                      data: data,
+                      frequencyMode: appState.frequencyMode,
+                      onFrequencyModeChanged: appState.setFrequencyMode,
+                      projectName: 'Simulated Acoustic Survey (${engine.profile.name.toUpperCase()})',
+                      isOffline: false,
+                      dataProvenance: 'Demo Simulation Studio',
+                      showToolbar: false, // already configured above
                     ),
                   ],
                 ),

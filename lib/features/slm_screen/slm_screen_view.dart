@@ -1,15 +1,27 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import '../../core/app_state.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/models/acoustic_data.dart';
 import '../../core/models/slm_state.dart';
-import '../../core/safety/safety_interlock.dart';
+import '../../core/network/webxi_client.dart';
+import '../../core/services/video_encoding_service.dart';
+import '../../core/utils/storage_service.dart';
+import '../../core/utils/file_naming.dart';
 import '../../theme/hbkg_style.dart';
+import '../common/adjustable_split_view.dart';
+import '../common/acoustic_markers_card.dart';
+import '../common/slm_gps_push_card.dart';
+import 'widgets/slm_device_controls_card.dart';
+import 'widgets/mobile_slm_console_view.dart';
+import 'media_recording_dialog.dart';
 
 /// Display upscaling and interpolation algorithms
 enum SlmResampleMethod {
@@ -21,6 +33,9 @@ enum SlmResampleMethod {
 }
 
 class SlmScreenView extends StatefulWidget {
+  static void Function(BuildContext)? openScreenshotOptionsCallback;
+  static void Function(BuildContext)? openVideoOptionsCallback;
+
   const SlmScreenView({super.key});
 
   @override
@@ -49,9 +64,8 @@ class _SlmScreenViewState extends State<SlmScreenView> {
   double get _displayScale => _zoomLevels[_zoomIndex];
 
   // Resizing / Interpolation method
-  // Default at initial load (200%): Nearest Neighbor (crisp physical LCD)
-  // When + / - pressed: transitions to default sharp upscaler (Lanczos / Bicubic)
-  SlmResampleMethod _resampleMethod = SlmResampleMethod.nearestNeighbor;
+  // Default at initial load: Smart Auto (NN on integer zooms, Lanczos on fractional)
+  SlmResampleMethod _resampleMethod = SlmResampleMethod.auto;
   bool _hasUserExplicitlySetMethod = false;
 
   bool get _isNative100Percent => (_displayScale - 1.0).abs() < 0.001;
@@ -192,60 +206,32 @@ class _SlmScreenViewState extends State<SlmScreenView> {
     }
   }
 
-  // Video recording options
+  // Screenshot capture options
+  String _screenshotBitDepth = '24-bit Truecolor (Default)';
+  int _screenshotPaletteCount = 256;
+  int _screenshotResizeMultiplier = 1;
+  String _screenshotInterpolation = 'Nearest Neighbor (Default)';
+
+  // Video recording options & live capture engine
+  final GlobalKey _screenRepaintKey = GlobalKey();
   bool _isRecordingVideo = false;
-  String _videoContainer = 'MP4';
-  String _videoProfile = 'Still Image (Optimized)';
-  String _videoRateControlMode = 'CRF'; // CRF or CQ
-  double _crfQuality = 18.0; // 14 (High Q) to 30 (Low Q), default 18
-  double _cqQuality = 16.0;  // 10 (High Q) to 40 (Low Q), default 16
-  String _videoFps = '4 FPS (1x Native Default)';
-
-  // Audio recording options per codec
-  String _activeAudioCodec = 'FLAC'; // FLAC / AAC / Opus / None
-  String _audioQualityLevel = 'High Quality (Hi-Res)';
-  double _audioCompressionEffort = 5.0;
-  String _audioSampleRate = '48 kHz';
-  String _audioBitDepth = '24-bit';
-
-  String _aacProfile = 'AAC-LC (Standard)';
-  double _aacBitrate = 192.0; // 64 to 320 kbps
-  String _aacMode = 'CBR (Constant)';
-
-  String _opusApplication = 'Audio / Music (Full Band)';
-  double _opusBitrate = 128.0; // 32 to 256 kbps
-  String _opusFrameSize = '20 ms';
+  bool _isEncoding = false;
+  int _recordedFrameCount = 0;
+  Timer? _videoRecordTimer;
+  Directory? _videoRecordTempDir;
 
   @override
   void initState() {
     super.initState();
+
+    SlmScreenView.openScreenshotOptionsCallback = _showScreenshotOptionsDialog;
+    SlmScreenView.openVideoOptionsCallback = _showVideoOptionsDialog;
 
     final appState = context.read<AppState>();
     final idx = _zoomLevels.indexOf(appState.defaultScreenZoom);
     _zoomIndex = idx != -1 ? idx : 5;
 
     _resampleMethod = _parseResampleMethod(appState.defaultResampleMethod);
-
-    _videoContainer = appState.defaultVideoContainer;
-    _videoProfile = appState.defaultVideoProfile;
-    _videoRateControlMode = appState.defaultVideoRateControl;
-    _crfQuality = appState.defaultCrfQuality;
-    _cqQuality = appState.defaultCqQuality;
-    _videoFps = appState.defaultVideoFps;
-
-    _activeAudioCodec = appState.defaultAudioCodec;
-    _audioQualityLevel = appState.defaultAudioQualityLevel;
-    _audioCompressionEffort = appState.defaultAudioCompressionEffort;
-    _audioSampleRate = appState.defaultAudioSampleRate;
-    _audioBitDepth = appState.defaultAudioBitDepth;
-
-    _aacProfile = appState.defaultAacProfile;
-    _aacBitrate = appState.defaultAacBitrate;
-    _aacMode = appState.defaultAacMode;
-
-    _opusApplication = appState.defaultOpusApplication;
-    _opusBitrate = appState.defaultOpusBitrate;
-    _opusFrameSize = appState.defaultOpusFrameSize;
 
     // Request focus so keyboard arrow keys and hotkeys work immediately
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -255,12 +241,24 @@ class _SlmScreenViewState extends State<SlmScreenView> {
 
   @override
   void dispose() {
+    _videoRecordTimer?.cancel();
+    _videoRecordTimer = null;
+    try {
+      _videoRecordTempDir?.deleteSync(recursive: true);
+    } catch (_) {}
     _focusNode.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = MediaQuery.of(context).size.width < AppConstants.mobileBreakpoint;
+    if (isMobile) {
+      return const Scaffold(
+        body: MobileSlmConsoleView(),
+      );
+    }
+
     final appState = context.watch<AppState>();
 
     return KeyboardListener(
@@ -274,44 +272,35 @@ class _SlmScreenViewState extends State<SlmScreenView> {
       child: Scaffold(
         body: LayoutBuilder(
           builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 950;
-
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(16.0),
-              child: isWide
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Display Screen (Native 240x320 scaled)
-                        Expanded(
-                          flex: 3,
-                          child: _buildDisplayContainer(context, appState),
-                        ),
-                        const SizedBox(width: 16),
-                        // Physical Controls & Recording Studio
-                        Expanded(
-                          flex: 2,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _buildDeviceControlsPanel(context, appState),
-                              const SizedBox(height: 16),
-                              _buildMediaCapturePanel(context, appState),
-                            ],
-                          ),
-                        ),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _buildDisplayContainer(context, appState),
-                        const SizedBox(height: 16),
-                        _buildDeviceControlsPanel(context, appState),
-                        const SizedBox(height: 16),
-                        _buildMediaCapturePanel(context, appState),
-                      ],
+            return GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => _focusNode.requestFocus(),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AdjustableSplitView(
+                      initialRatio: 0.58,
+                      minRatio: 0.35,
+                      maxRatio: 0.80,
+                      firstChild: _buildDisplayContainer(context, appState),
+                      secondChild: const Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SlmDeviceControlsCard(compact: false),
+                          SizedBox(height: 12),
+                          AcousticMarkersCard(compact: true),
+                          SizedBox(height: 12),
+                          SlmGpsPushCard(compact: true),
+                        ],
+                      ),
                     ),
+                    const SizedBox(height: 16),
+                    _buildMediaCapturePanel(context, appState),
+                  ],
+                ),
+              ),
             );
           },
         ),
@@ -352,16 +341,22 @@ class _SlmScreenViewState extends State<SlmScreenView> {
   }
 
   Widget _buildDisplayContainer(BuildContext context, AppState appState) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bezelBg = isDark ? HbkgColors.slmBezel : const Color(0xFFF1F5F9);
+    final bezelBorder = isDark ? Colors.white12 : const Color(0xFFCBD5E1);
+    final textPrimary = isDark ? Colors.white70 : const Color(0xFF1E293B);
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: HbkgColors.slmBezel,
+        color: bezelBg,
         borderRadius: BorderRadius.circular(16),
-        boxShadow: const [
+        border: Border.all(color: bezelBorder),
+        boxShadow: [
           BoxShadow(
-            color: Colors.black45,
+            color: isDark ? Colors.black45 : Colors.black12,
             blurRadius: 10,
-            offset: Offset(0, 4),
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -381,9 +376,9 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                   Text(
                     appState.isConnected
                         ? '${appState.deviceInfo.model} (${appState.deviceInfo.serialNumber})'
-                        : (appState.isDemo ? 'HBK 2255 (SIMULATED)' : AppConstants.defaultInstrumentLabel),
-                    style: const TextStyle(
-                      color: Colors.white70,
+                        : (appState.isDemo ? 'Demo Data' : AppConstants.defaultInstrumentLabel),
+                    style: TextStyle(
+                      color: textPrimary,
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
                       letterSpacing: 1.2,
@@ -393,51 +388,90 @@ class _SlmScreenViewState extends State<SlmScreenView> {
               ),
 
               // Zoom Controls: Big + / - buttons, size pill, and small Resample Method button
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                runSpacing: 4,
                 children: [
-                  // Minus button (Big enough)
-                  IconButton(
-                    icon: const Icon(Icons.remove_circle, size: 22, color: Colors.white),
-                    tooltip: _zoomIndex > 0
+                  // Minus button (High-contrast tactical button)
+                  Tooltip(
+                    message: _zoomIndex > 0
                         ? 'Zoom Out to ${(_zoomLevels[_zoomIndex - 1] * 100).round()}%'
                         : 'Minimum Zoom (25%)',
-                    visualDensity: VisualDensity.standard,
-                    padding: const EdgeInsets.all(4),
-                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                    onPressed: _zoomIndex > 0 ? _zoomOut : null,
+                    child: InkWell(
+                      onTap: _zoomIndex > 0 ? _zoomOut : null,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        width: 32,
+                        height: 30,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF1E242F) : Colors.white,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: _zoomIndex > 0
+                                ? (isDark ? Colors.white70 : const Color(0xFF475569))
+                                : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                            width: 1.5,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.05),
+                              blurRadius: 2,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                        child: Center(
+                          child: Text(
+                            '-',
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
+                              height: 1.0,
+                              color: _zoomIndex > 0
+                                  ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                  : (isDark ? Colors.white38 : const Color(0xFF94A3B8)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                  const SizedBox(width: 2),
+                  const SizedBox(width: 4),
 
                   // Preset Dropdown Pill
                   PopupMenuButton<double>(
                     tooltip: 'Select Display Size (Default: 200%)',
-                    color: const Color(0xFF24272D),
+                    color: isDark ? const Color(0xFF24272D) : Colors.white,
                     initialValue: _displayScale,
                     onSelected: _setZoom,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      height: 30,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(4),
+                        color: isDark ? Colors.black54 : Colors.white,
+                        borderRadius: BorderRadius.circular(6),
                         border: Border.all(
-                          color: _zoomIndex == 5 ? Colors.tealAccent.withValues(alpha: 0.5) : Colors.white24,
+                          color: _zoomIndex == 5 ? Colors.teal : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                          width: 1.2,
                         ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            '${(_displayScale * 100).round()}% (${(240 * _displayScale).round()}×${(320 * _displayScale).round()})',
-                            style: const TextStyle(
+                            '${(_displayScale * 100).round()}%',
+                            style: TextStyle(
                               fontSize: 12,
                               fontFamily: 'monospace',
                               fontWeight: FontWeight.bold,
-                              color: Colors.white,
+                              color: isDark ? Colors.white : const Color(0xFF0F172A),
                             ),
                           ),
                           const SizedBox(width: 4),
-                          const Icon(Icons.arrow_drop_down, size: 14, color: Colors.white70),
+                          Icon(Icons.arrow_drop_down, size: 16, color: isDark ? Colors.white70 : const Color(0xFF475569)),
                         ],
                       ),
                     ),
@@ -454,41 +488,75 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              '$pct%  ($w×$h px)${isDefault ? ' [Default]' : ''}',
+                              '$pct%  ($w\u00D7$h px)${isDefault ? ' [Default]' : ''}',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
-                                color: isCurrent ? Colors.tealAccent : (isDefault ? Colors.white : Colors.white70),
+                                color: isCurrent ? Colors.teal : (isDark ? (isDefault ? Colors.white : Colors.white70) : (isDefault ? Colors.black : const Color(0xFF334155))),
                               ),
                             ),
                             if (isCurrent)
-                              const Icon(Icons.check, size: 14, color: Colors.tealAccent),
+                              const Icon(Icons.check, size: 14, color: Colors.teal),
                           ],
                         ),
                       );
                     }).toList(),
                   ),
-                  const SizedBox(width: 2),
+                  const SizedBox(width: 4),
 
-                  // Plus button (Big enough)
-                  IconButton(
-                    icon: const Icon(Icons.add_circle, size: 22, color: Colors.white),
-                    tooltip: _zoomIndex < _zoomLevels.length - 1
+                  // Plus button (High-contrast tactical button)
+                  Tooltip(
+                    message: _zoomIndex < _zoomLevels.length - 1
                         ? 'Zoom In to ${(_zoomLevels[_zoomIndex + 1] * 100).round()}%'
                         : 'Maximum Zoom (400%)',
-                    visualDensity: VisualDensity.standard,
-                    padding: const EdgeInsets.all(4),
-                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                    onPressed: _zoomIndex < _zoomLevels.length - 1 ? _zoomIn : null,
+                    child: InkWell(
+                      onTap: _zoomIndex < _zoomLevels.length - 1 ? _zoomIn : null,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        width: 32,
+                        height: 30,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF1E242F) : Colors.white,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: _zoomIndex < _zoomLevels.length - 1
+                                ? (isDark ? Colors.white70 : const Color(0xFF475569))
+                                : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                            width: 1.5,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.05),
+                              blurRadius: 2,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                        child: Center(
+                          child: Text(
+                            '+',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              height: 1.0,
+                              color: _zoomIndex < _zoomLevels.length - 1
+                                  ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                  : (isDark ? Colors.white38 : const Color(0xFF94A3B8)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                   const SizedBox(width: 6),
 
-                  // Very small Resample Method button
+                  // Resample Method button
                   PopupMenuButton<SlmResampleMethod>(
                     tooltip: _isNative100Percent
                         ? 'At 100%, original incoming image is displayed unscaled (1:1 Raw). Click to configure zoom method.'
                         : 'Scaling Method: $_currentResampleMethodName (Click to change)',
-                    color: const Color(0xFF24272D),
+                    color: isDark ? const Color(0xFF24272D) : Colors.white,
                     initialValue: _resampleMethod,
                     onSelected: (method) {
                       setState(() {
@@ -499,14 +567,14 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                       decoration: BoxDecoration(
-                        color: Colors.black45,
+                        color: isDark ? Colors.black54 : Colors.white,
                         borderRadius: BorderRadius.circular(3),
                         border: Border.all(
                           color: _isNative100Percent
-                              ? Colors.greenAccent.withValues(alpha: 0.6)
+                              ? Colors.green
                               : (_resampleMethod == SlmResampleMethod.lanczos
-                                  ? Colors.tealAccent.withValues(alpha: 0.5)
-                                  : Colors.white24),
+                                  ? Colors.teal
+                                  : (isDark ? Colors.white24 : const Color(0xFFCBD5E1))),
                           width: 0.8,
                         ),
                       ),
@@ -516,7 +584,7 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                           Icon(
                             _getResampleIcon(_resampleMethod),
                             size: 11,
-                            color: _isNative100Percent ? Colors.greenAccent : Colors.tealAccent,
+                            color: _isNative100Percent ? Colors.green : Colors.teal,
                           ),
                           const SizedBox(width: 3),
                           Text(
@@ -524,11 +592,11 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                             style: TextStyle(
                               fontSize: 9.5,
                               fontWeight: FontWeight.bold,
-                              color: _isNative100Percent ? Colors.greenAccent : Colors.white70,
+                              color: _isNative100Percent ? Colors.green : (isDark ? Colors.white70 : const Color(0xFF334155)),
                               letterSpacing: 0.3,
                             ),
                           ),
-                          const Icon(Icons.arrow_drop_down, size: 10, color: Colors.white38),
+                          Icon(Icons.arrow_drop_down, size: 10, color: isDark ? Colors.white38 : Colors.black38),
                         ],
                       ),
                     ),
@@ -538,7 +606,7 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                           enabled: false,
                           height: 28,
                           child: Text(
-                            '• 100% Mode: Displays raw incoming image directly.\n• Below settings apply when zooming (+ / -):',
+                            '\u2022 100% Mode: Displays raw incoming image directly.\n\u2022 Below settings apply when zooming (+ / -):',
                             style: TextStyle(fontSize: 10, color: Colors.tealAccent, fontStyle: FontStyle.italic),
                           ),
                         ),
@@ -587,7 +655,26 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                     ),
                   ],
                   if (appState.isConnected) ...[
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 4),
+                    // Quick Wake Screen Button
+                    IconButton(
+                      icon: const Icon(Icons.wb_sunny_outlined, size: 16, color: Colors.amberAccent),
+                      tooltip: 'Wake Physical SLM Display Backlight',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () async {
+                        await appState.wakeSlmScreen();
+                        if (context.mounted) _showToast(context, 'Wake command sent to SLM display');
+                      },
+                    ),
+                    const SizedBox(width: 2),
+                    // Check Screen Status Diagnostic Button
+                    IconButton(
+                      icon: const Icon(Icons.troubleshoot, size: 16, color: HbkgColors.blueSecondary),
+                      tooltip: 'Check Screen Status & Refresh Diagnostics',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _showScreenDiagnosticDialog(context, appState),
+                    ),
+                    const SizedBox(width: 2),
                     IconButton(
                       icon: const Icon(Icons.refresh, size: 16, color: Colors.white70),
                       tooltip: 'Refresh Screen Frame',
@@ -613,7 +700,12 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                 decoration: BoxDecoration(
                   color: Colors.black,
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.white24, width: 2),
+                  border: Border.all(
+                    color: appState.isScreenSleeping
+                        ? Colors.amber.shade700
+                        : (!appState.isConnected && !appState.isDemo ? Colors.redAccent.shade700 : Colors.white24),
+                    width: 2,
+                  ),
                   boxShadow: const [
                     BoxShadow(
                       color: Colors.black87,
@@ -624,35 +716,294 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(6),
-                  child: appState.isConnected && appState.latestDisplayFrame != null
-                      ? Image.memory(
-                          appState.latestDisplayFrame!,
-                          width: 240 * _displayScale,
-                          height: 320 * _displayScale,
-                          fit: BoxFit.contain,
-                          gaplessPlayback: true,
-                          filterQuality: _effectiveFilterQuality,
-                          isAntiAlias: !_isNative100Percent && (_effectiveFilterQuality != FilterQuality.none),
-                        )
-                      : SizedBox(
-                          width: 240 * _displayScale,
-                          height: 320 * _displayScale,
-                          child: FittedBox(
-                            fit: BoxFit.contain,
-                            child: SizedBox(
-                              width: 240,
-                              height: 320,
-                              child: appState.isDemo
-                                  ? _buildVirtualLcd(appState)
-                                  : _buildOfflineDisplayPlaceholder(context, appState),
+                  child: RepaintBoundary(
+                    key: _screenRepaintKey,
+                    child: Stack(
+                      alignment: Alignment.center,
+                    children: [
+                      // Layer 1: Screen Image (with reduced opacity if sleeping or disconnected)
+                      Positioned.fill(
+                        child: Opacity(
+                          opacity: appState.isScreenSleeping
+                              ? 0.55
+                              : (!appState.isConnected && !appState.isDemo ? 0.35 : 1.0),
+                          child: appState.latestDisplayFrame != null
+                              ? Image.memory(
+                                  appState.latestDisplayFrame!,
+                                  width: 240 * _displayScale,
+                                  height: 320 * _displayScale,
+                                  fit: BoxFit.contain,
+                                  gaplessPlayback: true,
+                                  filterQuality: _effectiveFilterQuality,
+                                  isAntiAlias: !_isNative100Percent && (_effectiveFilterQuality != FilterQuality.none),
+                                )
+                              : SizedBox(
+                                  width: 240 * _displayScale,
+                                  height: 320 * _displayScale,
+                                  child: FittedBox(
+                                    fit: BoxFit.contain,
+                                    child: SizedBox(
+                                      width: 240,
+                                      height: 320,
+                                      child: appState.isDemo
+                                          ? _buildVirtualLcd(appState)
+                                          : _buildOfflineDisplayPlaceholder(context, appState),
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      ),
+
+                      // Layer 2: Display Sleeping Overlay
+                      if (appState.isConnected && appState.isScreenSleeping)
+                        Positioned(
+                          top: 14,
+                          left: 10,
+                          right: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.88),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: Colors.amber.shade600, width: 1.5),
+                              boxShadow: const [
+                                BoxShadow(color: Colors.black87, blurRadius: 10, offset: Offset(0, 3)),
+                              ],
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(Icons.bedtime_outlined, color: Colors.amber, size: 15),
+                                    SizedBox(width: 6),
+                                    Text(
+                                      'Display Sleeping (LEDs Off)',
+                                      style: TextStyle(color: Colors.amber, fontSize: 11, fontWeight: FontWeight.bold),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                const Text(
+                                  'Acoustic DSP is live. Frame is paused.',
+                                  style: TextStyle(color: Colors.white70, fontSize: 9.5),
+                                  textAlign: TextAlign.center,
+                                ),
+                                const SizedBox(height: 6),
+                                FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: HbkgColors.greenLive,
+                                    foregroundColor: Colors.black,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                                    minimumSize: const Size(0, 24),
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(Icons.wb_sunny, size: 12, color: Colors.black),
+                                  label: const Text('Wake Screen', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                                  onPressed: () async {
+                                    await appState.wakeSlmScreen();
+                                    if (context.mounted) _showToast(context, 'Wake command sent to SLM display');
+                                  },
+                                ),
+                              ],
                             ),
                           ),
                         ),
+
+                      // Layer 3: Disconnected / Broken Connection Overlay
+                      if (!appState.isConnected && !appState.isDemo && appState.latestDisplayFrame != null)
+                        Positioned(
+                          top: 14,
+                          left: 10,
+                          right: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.90),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: Colors.redAccent, width: 1.5),
+                              boxShadow: const [
+                                BoxShadow(color: Colors.black87, blurRadius: 10, offset: Offset(0, 3)),
+                              ],
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(Icons.link_off, color: Colors.redAccent, size: 15),
+                                    SizedBox(width: 6),
+                                    Text(
+                                      'SLM Disconnected / Offline',
+                                      style: TextStyle(color: Colors.redAccent, fontSize: 11, fontWeight: FontWeight.bold),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                const Text(
+                                  'Showing last received screen',
+                                  style: TextStyle(color: Colors.white60, fontSize: 9.5),
+                                ),
+                                const SizedBox(height: 6),
+                                FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.redAccent.shade700,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                    minimumSize: const Size(0, 24),
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(Icons.refresh, size: 12),
+                                  label: const Text('Check / Connect', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                                  onPressed: () async {
+                                    final ok = await appState.reconnectToLastSlm();
+                                    if (context.mounted) {
+                                      _showToast(context, ok ? 'Reconnected to SLM!' : 'Connection check failed: verify instrument IP / Wi-Fi');
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
+            ),
           ),
         ],
+      ),
+    );
+  }
+
+  void _showScreenDiagnosticDialog(BuildContext context, AppState appState) {
+    showDialog(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) {
+          return FutureBuilder<SlmScreenDiagnosticResult>(
+            future: appState.checkSlmScreenStatus(),
+            builder: (ctx, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const AlertDialog(
+                  title: Row(
+                    children: [
+                      Icon(Icons.troubleshoot, color: HbkgColors.blueSecondary),
+                      SizedBox(width: 8),
+                      Text('Diagnosing SLM Screen...'),
+                    ],
+                  ),
+                  content: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 20),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(),
+                        SizedBox(height: 16),
+                        Text(
+                          'Querying Web-XI display properties & sampling frame rate...',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
+              final diag = snapshot.data ??
+                  SlmScreenDiagnosticResult(
+                    isAvailable: false,
+                    isSleeping: false,
+                    fps: 0,
+                    message: 'Diagnostic check could not be completed.',
+                    timestamp: DateTime.now(),
+                  );
+
+              final isSleeping = diag.isSleeping;
+              final isAwake = diag.isAwakeAndActive;
+
+              return AlertDialog(
+                title: Row(
+                  children: [
+                    Icon(
+                      isSleeping
+                          ? Icons.bedtime
+                          : (isAwake ? Icons.check_circle : Icons.warning_amber),
+                      color: isSleeping
+                          ? Colors.amber
+                          : (isAwake ? HbkgColors.greenLive : Colors.redAccent),
+                    ),
+                    const SizedBox(width: 8),
+                    const Text('SLM Screen Diagnostic', style: TextStyle(fontSize: 16)),
+                  ],
+                ),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: isSleeping
+                            ? Colors.amber.withValues(alpha: 0.15)
+                            : (isAwake
+                                ? HbkgColors.greenLive.withValues(alpha: 0.15)
+                                : Colors.redAccent.withValues(alpha: 0.15)),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: isSleeping
+                              ? Colors.amber
+                              : (isAwake ? HbkgColors.greenLive : Colors.redAccent),
+                          width: 1.2,
+                        ),
+                      ),
+                      child: Text(
+                        diag.message,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      '\u2022 Display Streaming: ${diag.isAvailable ? "Enabled (NetworkWebserverDisplay = 1)" : "Disabled"}\n'
+                      '\u2022 Display Power State: ${isSleeping ? "Sleeping / Standby (LEDs Off)" : "Awake & Live"}\n'
+                      '\u2022 Screen Frame Freshness: ${isSleeping ? "Static Buffer (0 FPS)" : "~${diag.fps.toStringAsFixed(1)} FPS Active"}\n'
+                      '\u2022 Timestamp: ${diag.timestamp.toLocal().toString().split(".")[0]}',
+                      style: const TextStyle(fontSize: 11, height: 1.5, color: HbkgColors.textSecondary, fontFamily: 'monospace'),
+                    ),
+                  ],
+                ),
+                actions: [
+                  if (isSleeping)
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: HbkgColors.greenLive,
+                        foregroundColor: Colors.black,
+                      ),
+                      icon: const Icon(Icons.wb_sunny, size: 14, color: Colors.black),
+                      label: const Text('Wake Screen Now'),
+                      onPressed: () async {
+                        await appState.wakeSlmScreen();
+                        if (context.mounted) {
+                          Navigator.of(dialogCtx).pop();
+                          _showToast(context, 'Display wake command sent to SLM');
+                        }
+                      },
+                    ),
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogCtx).pop(),
+                    child: const Text('Close'),
+                  ),
+                ],
+              );
+            },
+          );
+        },
       ),
     );
   }
@@ -787,30 +1138,63 @@ class _SlmScreenViewState extends State<SlmScreenView> {
   Widget _buildOfflineDisplayPlaceholder(BuildContext context, AppState appState) {
     return Container(
       color: const Color(0xFF0D1117),
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.screenshot_monitor, size: 40, color: Colors.white24),
-            const SizedBox(height: 8),
-            const Text(
-              'SLM Screen Stream Offline',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white70),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Connecting to http://192.168.137.178/display/tmp/screenDump.png...',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11, color: HbkgColors.textSecondary),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.science_outlined, size: 14),
-              label: const Text('Try Demo Mode', style: TextStyle(fontSize: 11)),
-              onPressed: () => appState.activateDemoMode(),
-            ),
-          ],
+        child: SingleChildScrollView(
+          physics: const ClampingScrollPhysics(),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.screenshot_monitor, size: 36, color: Colors.white24),
+              const SizedBox(height: 6),
+              const Text(
+                'SLM Screen Stream Offline',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white70),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Connecting to http://192.168.137.178/display/tmp/screenDump.png...',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 10.5, color: HbkgColors.textSecondary),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: HbkgColors.blueSecondary,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      minimumSize: const Size(0, 30),
+                    ),
+                    icon: const Icon(Icons.refresh, size: 14, color: Colors.black),
+                    label: const Text('Check / Connect', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    onPressed: () async {
+                      final ok = await appState.reconnectToLastSlm();
+                      if (context.mounted) {
+                        _showToast(context, ok ? 'Connected to SLM!' : 'Connection check failed. Verify IP and network.');
+                      }
+                    },
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white24),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      minimumSize: const Size(0, 30),
+                    ),
+                    icon: const Icon(Icons.science_outlined, size: 14),
+                    label: const Text('Demo Mode', style: TextStyle(fontSize: 11)),
+                    onPressed: () => appState.activateDemoMode(),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -833,10 +1217,10 @@ class _SlmScreenViewState extends State<SlmScreenView> {
     );
   }
 
-  /// Replicated Physical Keypad with Visible Shortcut Badges
-  Widget _buildDeviceControlsPanel(BuildContext context, AppState appState) {
-    final isMeasuring = appState.slmState == SlmMeasurementState.measuring;
+  /// Media Capture & Recording Studio (Big prominent buttons + compact Options dialogs)
+  Widget _buildMediaCapturePanel(BuildContext context, AppState appState) {
     final primaryColor = Theme.of(context).colorScheme.primary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Card(
       child: Padding(
@@ -845,1060 +1229,370 @@ class _SlmScreenViewState extends State<SlmScreenView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.gamepad_outlined, color: primaryColor, size: 20),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'Physical Keypad Controls',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                    ),
-                  ],
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.white10,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Text('Keyboard Active', style: TextStyle(fontSize: 10, color: Colors.white70)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Hardware buttons replicated from the physical 2255 / 2245 instrument. Click with mouse or press the hotkey shown on each button.',
-              style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
-            ),
-            const Divider(height: 20),
-
-            // Keypad Bezel Container
-            Center(
-              child: Container(
-                width: 270,
-                padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF14181F),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.white12, width: 1.5),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Up Arrow [↑]
-                    _buildKeypadButton(
-                      icon: Icons.arrow_upward,
-                      label: 'UP',
-                      shortcut: '↑',
-                      onTap: () => appState.sendSlmKey('Up'),
-                    ),
-                    const SizedBox(height: 8),
-
-                    // Left [←], Menu / OK [Enter], Right [→]
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        _buildKeypadButton(
-                          icon: Icons.arrow_back,
-                          label: 'LEFT',
-                          shortcut: '←',
-                          onTap: () => appState.sendSlmKey('Left'),
-                        ),
-                        const SizedBox(width: 12),
-                        _buildKeypadButton(
-                          icon: Icons.menu,
-                          label: 'MENU',
-                          shortcut: 'Enter',
-                          isCenterMenu: true,
-                          onTap: () => appState.sendSlmKey('Menu'),
-                        ),
-                        const SizedBox(width: 12),
-                        _buildKeypadButton(
-                          icon: Icons.arrow_forward,
-                          label: 'RIGHT',
-                          shortcut: '→',
-                          onTap: () => appState.sendSlmKey('Right'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-
-                    // Down Arrow [↓]
-                    _buildKeypadButton(
-                      icon: Icons.arrow_downward,
-                      label: 'DOWN',
-                      shortcut: '↓',
-                      onTap: () => appState.sendSlmKey('Down'),
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    // Action Row: Stop [Esc] & Start/Pause [Space]
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        // Stop [Esc / S]
-                        _buildStopButton(
-                          isMeasuring: isMeasuring,
-                          shortcut: 'Esc',
-                          onTap: () async {
-                            final approved = await SafetyInterlock.confirmAction(
-                              context: context,
-                              actionName: 'Stop Measurement',
-                              description: 'Stop the active measurement session on the physical SLM.',
-                              level: SafetyLevel.level2SafeWrite,
-                            );
-                            if (approved) {
-                              appState.stopMeasurement();
-                              if (context.mounted) _showToast(context, 'SLM: Measurement stopped');
-                            }
-                          },
-                        ),
-
-                        // Start / Pause [Space / R]
-                        _buildStartPauseButton(
-                          isMeasuring: isMeasuring,
-                          shortcut: 'Space',
-                          onTap: () async {
-                            final approved = await SafetyInterlock.confirmAction(
-                              context: context,
-                              actionName: isMeasuring ? 'Pause Measurement' : 'Start Measurement',
-                              description: isMeasuring
-                                  ? 'Pause ongoing measurement on SLM.'
-                                  : 'Trigger start of measurement on SLM.',
-                              level: SafetyLevel.level2SafeWrite,
-                            );
-                            if (approved) {
-                              appState.startPauseMeasurement();
-                              if (context.mounted) {
-                                _showToast(context, isMeasuring ? 'SLM: Measurement paused' : 'SLM: Measuring started');
-                              }
-                            }
-                          },
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildKeypadButton({
-    required IconData icon,
-    required String label,
-    required String shortcut,
-    required VoidCallback onTap,
-    bool isCenterMenu = false,
-  }) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(isCenterMenu ? 10 : 24),
-        child: Container(
-          width: isCenterMenu ? 56 : 46,
-          height: 46,
-          decoration: BoxDecoration(
-            color: isCenterMenu ? const Color(0xFF262E3B) : const Color(0xFF1E242F),
-            borderRadius: isCenterMenu ? BorderRadius.circular(10) : BorderRadius.circular(24),
-            border: Border.all(color: Colors.white24, width: 1.2),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: Colors.white, size: isCenterMenu ? 20 : 18),
-              const SizedBox(height: 1),
-              Text(
-                '[$shortcut]',
-                style: const TextStyle(fontSize: 8, color: Colors.white60, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStopButton({
-    required bool isMeasuring,
-    required String shortcut,
-    required VoidCallback onTap,
-  }) {
-    return Tooltip(
-      message: 'Stop / Reset [$shortcut]',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(10),
-          child: Container(
-            width: 58,
-            height: 56,
-            decoration: BoxDecoration(
-              color: const Color(0xFF1E242F),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: isMeasuring ? HbkgColors.redOverload : Colors.white24,
-                width: 1.5,
-              ),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 16,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: isMeasuring ? HbkgColors.redOverload : Colors.white,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '[$shortcut]',
-                  style: const TextStyle(fontSize: 9, color: Colors.white60, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStartPauseButton({
-    required bool isMeasuring,
-    required String shortcut,
-    required VoidCallback onTap,
-  }) {
-    return Tooltip(
-      message: isMeasuring ? 'Pause [$shortcut]' : 'Start [$shortcut]',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(28),
-          child: Container(
-            width: 60,
-            height: 56,
-            decoration: BoxDecoration(
-              color: const Color(0xFF1E242F),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: isMeasuring ? HbkgColors.amberWarning : HbkgColors.greenLive,
-                width: 2.0,
-              ),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  isMeasuring ? Icons.pause : Icons.play_arrow,
-                  size: 20,
-                  color: isMeasuring ? HbkgColors.amberWarning : HbkgColors.greenLive,
-                ),
-                Text(
-                  '[$shortcut]',
-                  style: TextStyle(
-                    fontSize: 9,
-                    color: isMeasuring ? HbkgColors.amberWarning : HbkgColors.greenLive,
-                    fontWeight: FontWeight.bold,
-                    fontFamily: 'monospace',
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Media Capture & Recording Studio (CRF/CQ video + FLAC/AAC/Opus audio settings)
-  Widget _buildMediaCapturePanel(BuildContext context, AppState appState) {
-    final primaryColor = Theme.of(context).colorScheme.primary;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.video_camera_back_outlined, color: primaryColor, size: 20),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'Display Capture & Recording Studio',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                    ),
-                  ],
-                ),
-                IconButton(
-                  icon: const Icon(Icons.tune, size: 18),
-                  tooltip: 'Advanced Export & Audio Configuration',
-                  onPressed: () => _showExportConfigDialog(context),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Capture PNG snapshots directly from http://<IP>/display or record MP4 (H.264/AVC) video with audio multiplexing.',
-              style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
-            ),
-            const SizedBox(height: 10),
-
-            // Active Configuration Summary Pill
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.black26,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: Colors.white12),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.info_outline, size: 13, color: HbkgColors.blueSecondary),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '$_videoContainer • $_videoFps • ${_videoRateControlMode == "CRF" ? "CRF ${_crfQuality.toInt()}" : "CQ ${_cqQuality.toInt()}"} • $_activeAudioCodec ($_audioBitDepth, $_audioSampleRate)',
-                      style: const TextStyle(fontSize: 11, color: Colors.white70, fontFamily: 'monospace'),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // Screenshot & Video Trigger Buttons
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  icon: const Icon(Icons.camera_alt, size: 16),
-                  label: const Text('Capture Screenshot (PNG)'),
-                  onPressed: () => _captureScreenshotPng(context, appState),
-                ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: _isRecordingVideo ? Colors.redAccent : null,
-                  ),
-                  icon: Icon(_isRecordingVideo ? Icons.stop_circle : Icons.fiber_manual_record, size: 16),
-                  label: Text(_isRecordingVideo ? 'Stop Recording' : 'Record Screen (MP4)'),
-                  onPressed: () {
-                    setState(() => _isRecordingVideo = !_isRecordingVideo);
-                    _showToast(
-                      context,
-                      _isRecordingVideo
-                          ? 'Started recording: $_videoContainer ($_videoProfile, $_videoFps, $_videoRateControlMode: ${_videoRateControlMode == "CRF" ? _crfQuality.toInt() : _cqQuality.toInt()}, Audio: $_activeAudioCodec $_audioBitDepth $_audioSampleRate)'
-                          : 'Stopped recording. Video file saved.',
-                    );
-                  },
-                ),
-              ],
-            ),
-
-            const Divider(height: 24),
-
-            // Video Container, Profile & Frame Rate Selectors
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _videoContainer,
-                    decoration: const InputDecoration(
-                      labelText: 'Container',
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'MP4', child: Text('MP4')),
-                      DropdownMenuItem(value: 'MKV', child: Text('MKV')),
-                      DropdownMenuItem(value: 'MOV', child: Text('MOV')),
-                    ],
-                    onChanged: (v) => setState(() => _videoContainer = v!),
-                  ),
-                ),
+                Icon(Icons.video_camera_back_outlined, color: primaryColor, size: 20),
                 const SizedBox(width: 8),
-                Expanded(
-                  flex: 4,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _videoProfile,
-                    decoration: const InputDecoration(
-                      labelText: 'Profile',
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'Still Image (Optimized)', child: Text('Still Image')),
-                      DropdownMenuItem(value: 'Standard Video', child: Text('Standard')),
-                      DropdownMenuItem(value: 'High Quality / Lossless', child: Text('Lossless')),
-                    ],
-                    onChanged: (v) => setState(() => _videoProfile = v!),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 5,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _videoFps,
-                    decoration: const InputDecoration(
-                      labelText: 'Frame Rate',
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: '4 FPS (1x Native Default)', child: Text('4 FPS (1x Native)')),
-                      DropdownMenuItem(value: '8 FPS (2x Speed)', child: Text('8 FPS (2x)')),
-                      DropdownMenuItem(value: '2 FPS (0.5x Speed)', child: Text('2 FPS (0.5x)')),
-                      DropdownMenuItem(value: '1 FPS (0.25x Speed)', child: Text('1 FPS (0.25x)')),
-                      DropdownMenuItem(value: '0.4 FPS (0.1x Speed)', child: Text('0.4 FPS (0.1x)')),
-                      DropdownMenuItem(value: '60/1001 (59.94 FPS NTSC)', child: Text('60/1.001 (59.94)')),
-                      DropdownMenuItem(value: '30/1001 (29.97 FPS NTSC)', child: Text('30/1.001 (29.97)')),
-                      DropdownMenuItem(value: '24/1001 (23.976 FPS Film)', child: Text('24/1.001 (23.98)')),
-                      DropdownMenuItem(value: '60 FPS', child: Text('60 FPS')),
-                      DropdownMenuItem(value: '30 FPS', child: Text('30 FPS')),
-                      DropdownMenuItem(value: '24 FPS', child: Text('24 FPS')),
-                      DropdownMenuItem(value: '15 FPS', child: Text('15 FPS')),
-                      DropdownMenuItem(value: '10 FPS', child: Text('10 FPS')),
-                      DropdownMenuItem(value: '8 FPS', child: Text('8 FPS')),
-                      DropdownMenuItem(value: '4 FPS', child: Text('4 FPS')),
-                      DropdownMenuItem(value: '1 FPS', child: Text('1 FPS')),
-                    ],
-                    onChanged: (v) => setState(() => _videoFps = v!),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-
-            // VIDEO ENCODING SETTINGS: CRF vs CQ
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('Video Rate Control:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                SegmentedButton<String>(
-                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                  segments: const [
-                    ButtonSegment(value: 'CRF', label: Text('CRF (Rate Factor)')),
-                    ButtonSegment(value: 'CQ', label: Text('CQ (Quantizer)')),
-                  ],
-                  selected: {_videoRateControlMode},
-                  onSelectionChanged: (set) {
-                    if (set.isNotEmpty) setState(() => _videoRateControlMode = set.first);
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-
-            if (_videoRateControlMode == 'CRF') ...[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('High Q (14)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
-                  Text('CRF: ${_crfQuality.toInt()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                  const Text('Low Q (30)', style: TextStyle(fontSize: 10, color: HbkgColors.amberWarning)),
-                ],
-              ),
-              Slider(
-                value: _crfQuality,
-                min: 14.0,
-                max: 30.0,
-                divisions: 16,
-                label: 'CRF ${_crfQuality.toInt()}',
-                onChanged: (val) => setState(() => _crfQuality = val),
-              ),
-            ] else ...[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('High Q (10)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
-                  Text('CQ: ${_cqQuality.toInt()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                  const Text('Low Q (40)', style: TextStyle(fontSize: 10, color: HbkgColors.amberWarning)),
-                ],
-              ),
-              Slider(
-                value: _cqQuality,
-                min: 10.0,
-                max: 40.0,
-                divisions: 30,
-                label: 'CQ ${_cqQuality.toInt()}',
-                onChanged: (val) => setState(() => _cqQuality = val),
-              ),
-            ],
-
-            const Divider(height: 20),
-
-            // AUDIO ENCODING SETTINGS PER CODEC
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('Audio Codec Settings:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                SegmentedButton<String>(
-                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                  segments: const [
-                    ButtonSegment(value: 'FLAC', label: Text('FLAC')),
-                    ButtonSegment(value: 'AAC', label: Text('AAC')),
-                    ButtonSegment(value: 'Opus', label: Text('Opus')),
-                  ],
-                  selected: {_activeAudioCodec},
-                  onSelectionChanged: (set) {
-                    if (set.isNotEmpty) setState(() => _activeAudioCodec = set.first);
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-
-            // Sampling Rate & Bit Depth Row
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _audioSampleRate,
-                    decoration: const InputDecoration(
-                      labelText: 'Sampling Rate',
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'Input / Native', child: Text('Input / Native')),
-                      DropdownMenuItem(value: '96 kHz', child: Text('96 kHz')),
-                      DropdownMenuItem(value: '48 kHz', child: Text('48 kHz (Default)')),
-                      DropdownMenuItem(value: '44.1 kHz', child: Text('44.1 kHz')),
-                      DropdownMenuItem(value: '24 kHz', child: Text('24 kHz')),
-                      DropdownMenuItem(value: '16 kHz', child: Text('16 kHz')),
-                    ],
-                    onChanged: (v) => setState(() {
-                      _audioSampleRate = v!;
-                    }),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _audioBitDepth,
-                    decoration: const InputDecoration(
-                      labelText: 'Bit Depth',
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'Input / Native', child: Text('Input / Native')),
-                      DropdownMenuItem(value: '32-bit Float', child: Text('32-bit Float')),
-                      DropdownMenuItem(value: '24-bit', child: Text('24-bit (Hi-Res)')),
-                      DropdownMenuItem(value: '16-bit', child: Text('16-bit')),
-                    ],
-                    onChanged: (v) => setState(() {
-                      _audioBitDepth = v!;
-                    }),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-
-            // Audio Quality Level Dropdown
-            DropdownButtonFormField<String>(
-              initialValue: _audioQualityLevel,
-              decoration: const InputDecoration(
-                labelText: 'Audio Quality Level',
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                border: OutlineInputBorder(),
-              ),
-              items: const [
-                DropdownMenuItem(value: 'High Quality (Hi-Res)', child: Text('High Quality (Hi-Res - Default)')),
-                DropdownMenuItem(value: 'Master (Lossless / 24-bit 48 kHz)', child: Text('Master (Lossless / 24-bit 48 kHz)')),
-                DropdownMenuItem(value: 'Standard (192 kbps)', child: Text('Standard (192 kbps)')),
-                DropdownMenuItem(value: 'Voice / Telemetry (64-128 kbps)', child: Text('Voice / Telemetry (64-128 kbps)')),
-              ],
-              onChanged: (v) => setState(() => _audioQualityLevel = v!),
-            ),
-            const SizedBox(height: 10),
-
-            // Compression Effort / Efficiency with visual indicator badge
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('Compression Effort / Efficiency:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: _audioCompressionEffort <= 2
-                        ? Colors.orange.withValues(alpha: 0.2)
-                        : (_audioCompressionEffort <= 5
-                            ? Colors.blue.withValues(alpha: 0.2)
-                            : Colors.green.withValues(alpha: 0.2)),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(
-                      color: _audioCompressionEffort <= 2
-                          ? Colors.orangeAccent
-                          : (_audioCompressionEffort <= 5
-                              ? Colors.blueAccent
-                              : Colors.greenAccent),
-                      width: 0.8,
-                    ),
-                  ),
+                const Expanded(
                   child: Text(
-                    _audioCompressionEffort <= 2
-                        ? 'Effort ${_audioCompressionEffort.toInt()}/8: Fast (Low CPU)'
-                        : (_audioCompressionEffort <= 5
-                            ? 'Effort ${_audioCompressionEffort.toInt()}/8: Balanced'
-                            : 'Effort ${_audioCompressionEffort.toInt()}/8: Max Compression'),
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: _audioCompressionEffort <= 2
-                          ? Colors.orangeAccent
-                          : (_audioCompressionEffort <= 5
-                              ? Colors.blueAccent
-                              : Colors.greenAccent),
-                    ),
+                    'Display Capture & Recording Studio',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                   ),
                 ),
               ],
             ),
-            Slider(
-              value: _audioCompressionEffort,
-              min: 0.0,
-              max: 8.0,
-              divisions: 8,
-              label: 'Effort ${_audioCompressionEffort.toInt()}',
-              onChanged: (val) => setState(() {
-                _audioCompressionEffort = val;
-              }),
+            const SizedBox(height: 4),
+            Text(
+              'Capture PNG snapshots directly from the SLM display or record H.264/MP4 video with audio multiplexing.',
+              style: TextStyle(fontSize: 12, color: HbkgColors.adaptiveTextSecondary(context)),
             ),
+            const SizedBox(height: 14),
 
-            // AAC Controls
-            if (_activeAudioCodec == 'AAC') ...[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('Low Q (64k)', style: TextStyle(fontSize: 10, color: HbkgColors.amberWarning)),
-                  Text('${_aacBitrate.toInt()} kbps ($_aacProfile)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                  const Text('High Q (320k)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
-                ],
-              ),
-              Slider(
-                value: _aacBitrate,
-                min: 64.0,
-                max: 320.0,
-                divisions: 16,
-                label: '${_aacBitrate.toInt()} kbps',
-                onChanged: (val) => setState(() => _aacBitrate = val),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  DropdownButton<String>(
-                    value: _aacProfile,
-                    isDense: true,
-                    underline: const SizedBox(),
-                    items: const [
-                      DropdownMenuItem(value: 'AAC-LC (Standard)', child: Text('AAC-LC')),
-                      DropdownMenuItem(value: 'HE-AAC v1', child: Text('HE-AAC v1')),
-                      DropdownMenuItem(value: 'HE-AAC v2', child: Text('HE-AAC v2')),
-                    ],
-                    onChanged: (v) => setState(() => _aacProfile = v!),
-                  ),
-                  DropdownButton<String>(
-                    value: _aacMode,
-                    isDense: true,
-                    underline: const SizedBox(),
-                    items: const [
-                      DropdownMenuItem(value: 'CBR (Constant)', child: Text('Constant Bitrate')),
-                      DropdownMenuItem(value: 'VBR (Variable)', child: Text('Variable Bitrate')),
-                    ],
-                    onChanged: (v) => setState(() => _aacMode = v!),
-                  ),
-                ],
-              ),
-            ],
+            LayoutBuilder(
+              builder: (ctx, constraints) {
+                final isWide = constraints.maxWidth > 700;
+                final leftColumn = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: primaryColor,
+                              foregroundColor: const Color(0xFF0F172A),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            ),
+                            icon: const Icon(Icons.camera_alt, size: 18, color: Color(0xFF0F172A)),
+                            label: const Text(
+                              'Save Screenshot (PNG)',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+                            ),
+                            onPressed: () => _captureScreenshotPng(context, appState),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                          ),
+                          icon: const Icon(Icons.tune, size: 16),
+                          label: const Text('Options', style: TextStyle(fontSize: 12)),
+                          onPressed: () => _showScreenshotOptionsDialog(context),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.black26 : const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1)),
+                      ),
+                      child: Text(
+                        '$_screenshotBitDepth • ${_screenshotResizeMultiplier}x (${240 * _screenshotResizeMultiplier}×${320 * _screenshotResizeMultiplier} px) • $_screenshotInterpolation',
+                        style: TextStyle(fontSize: 10.5, color: HbkgColors.adaptiveTextSecondary(context), fontFamily: 'monospace'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                );
 
-            // Opus Controls
-            if (_activeAudioCodec == 'Opus') ...[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('Low Q (32k)', style: TextStyle(fontSize: 10, color: HbkgColors.amberWarning)),
-                  Text('${_opusBitrate.toInt()} kbps', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                  const Text('High Q (256k)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
-                ],
-              ),
-              Slider(
-                value: _opusBitrate,
-                min: 32.0,
-                max: 256.0,
-                divisions: 14,
-                label: '${_opusBitrate.toInt()} kbps',
-                onChanged: (val) => setState(() => _opusBitrate = val),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  DropdownButton<String>(
-                    value: _opusApplication,
-                    isDense: true,
-                    underline: const SizedBox(),
-                    items: const [
-                      DropdownMenuItem(value: 'Audio / Music (Full Band)', child: Text('Audio / Music')),
-                      DropdownMenuItem(value: 'VoIP / Speech (Voice Optimized)', child: Text('VoIP / Speech')),
+                final rightColumn = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _isRecordingVideo
+                                  ? Colors.redAccent.shade700
+                                  : (_isEncoding ? Colors.blueGrey : primaryColor),
+                              foregroundColor: _isRecordingVideo || _isEncoding ? Colors.white : const Color(0xFF0F172A),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            ),
+                            icon: _isEncoding
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  )
+                                : Icon(
+                                    _isRecordingVideo ? Icons.stop_circle : Icons.videocam,
+                                    size: 18,
+                                    color: _isRecordingVideo ? Colors.white : const Color(0xFF0F172A),
+                                  ),
+                            label: Text(
+                              _isRecordingVideo
+                                  ? 'Stop Recording & Save (${appState.defaultVideoContainer}) ($_recordedFrameCount frames)'
+                                  : (_isEncoding ? 'Encoding ${appState.defaultVideoContainer} Video...' : 'Record Video (${appState.defaultVideoContainer})'),
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: _isRecordingVideo || _isEncoding ? Colors.white : const Color(0xFF0F172A),
+                              ),
+                            ),
+                            onPressed: _isEncoding
+                                ? null
+                                : () async {
+                                    if (_isRecordingVideo) {
+                                      await _stopVideoRecording(appState);
+                                    } else {
+                                      await checkAndShowAudioAdvisory(context);
+                                      if (mounted) {
+                                        await _startVideoRecording(appState);
+                                      }
+                                    }
+                                  },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                          ),
+                          icon: const Icon(Icons.tune, size: 16),
+                          label: const Text('Options', style: TextStyle(fontSize: 12)),
+                          onPressed: () => showMediaRecordingSettingsDialog(context),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.black26 : const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1)),
+                      ),
+                      child: Text(
+                        '${appState.defaultVideoContainer} • ${appState.defaultVideoFps.split(" ")[0]} FPS • ${appState.defaultVideoProfile} • ${appState.defaultVideoRateControl} ${appState.defaultVideoRateControl == "CRF" ? appState.defaultCrfQuality.toInt() : appState.defaultCqQuality.toInt()} • Audio: ${appState.defaultAudioCodec == "None" ? "No Audio / Mute" : appState.defaultAudioCodec}',
+                        style: TextStyle(fontSize: 10.5, color: HbkgColors.adaptiveTextSecondary(context), fontFamily: 'monospace'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                );
+
+                if (isWide) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: leftColumn),
+                      const SizedBox(width: 16),
+                      Expanded(child: rightColumn),
                     ],
-                    onChanged: (v) => setState(() => _opusApplication = v!),
-                  ),
-                  DropdownButton<String>(
-                    value: _opusFrameSize,
-                    isDense: true,
-                    underline: const SizedBox(),
-                    items: const [
-                      DropdownMenuItem(value: '20 ms', child: Text('20 ms Frame')),
-                      DropdownMenuItem(value: '40 ms', child: Text('40 ms Frame')),
+                  );
+                } else {
+                  return Column(
+                    children: [
+                      leftColumn,
+                      const SizedBox(height: 12),
+                      rightColumn,
                     ],
-                    onChanged: (v) => setState(() => _opusFrameSize = v!),
-                  ),
-                ],
-              ),
-            ],
+                  );
+                }
+              },
+            ),
           ],
         ),
       ),
     );
   }
 
-  void _showExportConfigDialog(BuildContext context) {
+  void _showScreenshotOptionsDialog(BuildContext context) {
     showDialog(
       context: context,
       builder: (dialogCtx) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
+            final is8Bit = _screenshotBitDepth.contains('8-bit');
+
             return AlertDialog(
               title: const Row(
                 children: [
                   Icon(Icons.tune, color: HbkgColors.blueSecondary),
                   SizedBox(width: 8),
-                  Text('Audio & Video Export Configuration', style: TextStyle(fontSize: 16)),
+                  Text('Screenshot Export Options', style: TextStyle(fontSize: 16)),
                 ],
               ),
               content: SizedBox(
-                width: 520,
+                width: 480,
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Configure encoding profiles, video frame rates, sampling rates, bit depths, and compression efficiency.',
+                        'Configure color bit-depth, indexed palette counts, resize scaling, and pixel interpolation algorithms.',
                         style: TextStyle(fontSize: 12, color: HbkgColors.textSecondary),
                       ),
                       const Divider(height: 20),
 
-                      // Video Section Header
-                      const Text('Video Stream Settings', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: HbkgColors.blueSecondary)),
-                      const SizedBox(height: 8),
-
-                      // Frame Rate
+                      // 1. Bit-Depth Mode
+                      const Text('Color Mode & Bit-Depth:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 6),
                       DropdownButtonFormField<String>(
-                        initialValue: _videoFps,
+                        initialValue: _screenshotBitDepth,
                         decoration: const InputDecoration(
-                          labelText: 'Frame Rate (SLM refresh is 4 Hz default)',
+                          labelText: 'Color Format',
                           isDense: true,
                           border: OutlineInputBorder(),
                         ),
                         items: const [
-                          DropdownMenuItem(value: '4 FPS (1x Native Default)', child: Text('4 FPS (1x Native Default - 4 Hz SLM Cycle)')),
-                          DropdownMenuItem(value: '8 FPS (2x Speed)', child: Text('8 FPS (2x Speed Up)')),
-                          DropdownMenuItem(value: '2 FPS (0.5x Speed)', child: Text('2 FPS (0.5x Half Speed)')),
-                          DropdownMenuItem(value: '1 FPS (0.25x Speed)', child: Text('1 FPS (0.25x Quarter Speed)')),
-                          DropdownMenuItem(value: '0.4 FPS (0.1x Speed)', child: Text('0.4 FPS (0.1x Timelapse)')),
-                          DropdownMenuItem(value: '60/1001 (59.94 FPS NTSC)', child: Text('60/1001 (59.94 FPS NTSC)')),
-                          DropdownMenuItem(value: '30/1001 (29.97 FPS NTSC)', child: Text('30/1001 (29.97 FPS NTSC)')),
-                          DropdownMenuItem(value: '24/1001 (23.976 FPS Film)', child: Text('24/1001 (23.976 FPS Film)')),
-                          DropdownMenuItem(value: '60 FPS', child: Text('60 FPS (Ultra Smooth)')),
-                          DropdownMenuItem(value: '30 FPS', child: Text('30 FPS (Standard Video)')),
-                          DropdownMenuItem(value: '24 FPS', child: Text('24 FPS (Cinematic)')),
-                          DropdownMenuItem(value: '15 FPS', child: Text('15 FPS (Compact Video)')),
-                          DropdownMenuItem(value: '10 FPS', child: Text('10 FPS')),
-                          DropdownMenuItem(value: '8 FPS', child: Text('8 FPS')),
-                          DropdownMenuItem(value: '4 FPS', child: Text('4 FPS (Direct 1:1 Refresh)')),
-                          DropdownMenuItem(value: '1 FPS', child: Text('1 FPS (Timelapse)')),
+                          DropdownMenuItem(
+                            value: '24-bit Truecolor (Default)',
+                            child: Text('24-bit Truecolor (RGB888 - Full Color Fidelity)'),
+                          ),
+                          DropdownMenuItem(
+                            value: '8-bit Indexed Palette',
+                            child: Text('8-bit Indexed Palette (Optimized Compact File)'),
+                          ),
                         ],
                         onChanged: (v) {
                           if (v != null) {
-                            setDialogState(() => _videoFps = v);
-                            setState(() => _videoFps = v);
+                            setDialogState(() => _screenshotBitDepth = v);
+                            setState(() => _screenshotBitDepth = v);
                           }
                         },
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 12),
 
-                      // Container & Profile Row
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _videoContainer,
-                              decoration: const InputDecoration(labelText: 'Container', isDense: true, border: OutlineInputBorder()),
-                              items: const [
-                                DropdownMenuItem(value: 'MP4', child: Text('MP4')),
-                                DropdownMenuItem(value: 'MKV', child: Text('MKV')),
-                                DropdownMenuItem(value: 'MOV', child: Text('MOV')),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setDialogState(() => _videoContainer = v);
-                                  setState(() => _videoContainer = v);
-                                }
-                              },
-                            ),
+                      // 2. Palette Count (only when 8-bit)
+                      if (is8Bit) ...[
+                        const Text('Color Palette Reduction:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 6),
+                        DropdownButtonFormField<int>(
+                          initialValue: _screenshotPaletteCount,
+                          decoration: const InputDecoration(
+                            labelText: 'Palette Size',
+                            isDense: true,
+                            border: OutlineInputBorder(),
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _videoProfile,
-                              decoration: const InputDecoration(labelText: 'Profile', isDense: true, border: OutlineInputBorder()),
-                              items: const [
-                                DropdownMenuItem(value: 'Still Image (Optimized)', child: Text('Still Image')),
-                                DropdownMenuItem(value: 'Standard Video', child: Text('Standard')),
-                                DropdownMenuItem(value: 'High Quality / Lossless', child: Text('Lossless')),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setDialogState(() => _videoProfile = v);
-                                  setState(() => _videoProfile = v);
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
+                          items: const [
+                            DropdownMenuItem(value: 256, child: Text('256 Colors (Standard Web/Retro Palette)')),
+                            DropdownMenuItem(value: 128, child: Text('128 Colors (High Compression)')),
+                            DropdownMenuItem(value: 64, child: Text('64 Colors (Small File Size)')),
+                            DropdownMenuItem(value: 32, child: Text('32 Colors (Extreme Reduction)')),
+                            DropdownMenuItem(value: 16, child: Text('16 Colors (4-bit Legacy Spectrum)')),
+                            DropdownMenuItem(value: 8, child: Text('8 Colors (Primary Colors Only)')),
+                            DropdownMenuItem(value: 4, child: Text('4 Colors (Monochrome/Quad)')),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) {
+                              setDialogState(() => _screenshotPaletteCount = v);
+                              setState(() => _screenshotPaletteCount = v);
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                      ],
 
-                      // Rate control & slider
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Rate Control ($_videoRateControlMode):', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                          SegmentedButton<String>(
-                            style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                            segments: const [
-                              ButtonSegment(value: 'CRF', label: Text('CRF')),
-                              ButtonSegment(value: 'CQ', label: Text('CQ')),
-                            ],
-                            selected: {_videoRateControlMode},
-                            onSelectionChanged: (set) {
-                              if (set.isNotEmpty) {
-                                setDialogState(() => _videoRateControlMode = set.first);
-                                setState(() => _videoRateControlMode = set.first);
-                              }
-                            },
-                          ),
+                      // 3. Resize Multiplier
+                      const Text('Export Resolution & Scale:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 6),
+                      DropdownButtonFormField<int>(
+                        initialValue: _screenshotResizeMultiplier,
+                        decoration: const InputDecoration(
+                          labelText: 'Resize Multiplier',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: 1, child: Text('1x Native (240 \u00D7 320 px - Original SLM Display)')),
+                          DropdownMenuItem(value: 2, child: Text('2x Medium (480 \u00D7 640 px - Recommended)')),
+                          DropdownMenuItem(value: 4, child: Text('4x High Resolution (960 \u00D7 1280 px)')),
+                          DropdownMenuItem(value: 8, child: Text('8x Ultra HD (1920 \u00D7 2560 px - Print Quality)')),
                         ],
-                      ),
-                      Slider(
-                        value: _videoRateControlMode == 'CRF' ? _crfQuality : _cqQuality,
-                        min: _videoRateControlMode == 'CRF' ? 14.0 : 10.0,
-                        max: _videoRateControlMode == 'CRF' ? 30.0 : 40.0,
-                        divisions: _videoRateControlMode == 'CRF' ? 16 : 30,
-                        label: '$_videoRateControlMode ${_videoRateControlMode == "CRF" ? _crfQuality.toInt() : _cqQuality.toInt()}',
-                        onChanged: (val) {
-                          setDialogState(() {
-                            if (_videoRateControlMode == 'CRF') {
-                              _crfQuality = val;
-                            } else {
-                              _cqQuality = val;
-                            }
-                          });
-                          setState(() {
-                            if (_videoRateControlMode == 'CRF') {
-                              _crfQuality = val;
-                            } else {
-                              _cqQuality = val;
-                            }
-                          });
+                        onChanged: (v) {
+                          if (v != null) {
+                            setDialogState(() => _screenshotResizeMultiplier = v);
+                            setState(() => _screenshotResizeMultiplier = v);
+                          }
                         },
                       ),
+                      const SizedBox(height: 12),
 
+                      // 4. Resize Interpolation Method
+                      const Text('Resample / Interpolation Algorithm:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 6),
+                      DropdownButtonFormField<String>(
+                        initialValue: _screenshotInterpolation,
+                        decoration: const InputDecoration(
+                          labelText: 'Interpolation Method',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'Nearest Neighbor (Default)',
+                            child: Text('Nearest Neighbor (Crisp 1:1 Pixel Grid)'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'Lanczos',
+                            child: Text('Lanczos (High-Order Cubic Window Sinc)'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'Bicubic',
+                            child: Text('Bicubic (Smooth Cubic Spline)'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'Bilinear',
+                            child: Text('Bilinear (Smooth Linear Interpolation)'),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) {
+                            setDialogState(() => _screenshotInterpolation = v);
+                            setState(() => _screenshotInterpolation = v);
+                          }
+                        },
+                      ),
                       const Divider(height: 20),
 
-                      // Audio Section Header
-                      const Text('Audio Stream Settings', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: HbkgColors.blueSecondary)),
-                      const SizedBox(height: 8),
-
-                      // Codec & Quality Level
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _activeAudioCodec,
-                              decoration: const InputDecoration(labelText: 'Audio Codec', isDense: true, border: OutlineInputBorder()),
-                              items: const [
-                                DropdownMenuItem(value: 'FLAC', child: Text('FLAC (Lossless)')),
-                                DropdownMenuItem(value: 'AAC', child: Text('AAC')),
-                                DropdownMenuItem(value: 'Opus', child: Text('Opus')),
-                                DropdownMenuItem(value: 'None', child: Text('None (Mute)')),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setDialogState(() => _activeAudioCodec = v);
-                                  setState(() => _activeAudioCodec = v);
-                                }
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _audioQualityLevel,
-                              decoration: const InputDecoration(labelText: 'Quality Level', isDense: true, border: OutlineInputBorder()),
-                              items: const [
-                                DropdownMenuItem(value: 'High Quality (Hi-Res)', child: Text('High Quality (Hi-Res)')),
-                                DropdownMenuItem(value: 'Master (Lossless / 24-bit 48 kHz)', child: Text('Master Lossless')),
-                                DropdownMenuItem(value: 'Standard (192 kbps)', child: Text('Standard')),
-                                DropdownMenuItem(value: 'Voice / Telemetry (64-128 kbps)', child: Text('Voice / Telemetry')),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setDialogState(() => _audioQualityLevel = v);
-                                  setState(() => _audioQualityLevel = v);
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-
-                      // Sampling Rate & Bit Depth
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _audioSampleRate,
-                              decoration: const InputDecoration(labelText: 'Sampling Rate', isDense: true, border: OutlineInputBorder()),
-                              items: const [
-                                DropdownMenuItem(value: 'Input / Native', child: Text('Input / Native')),
-                                DropdownMenuItem(value: '96 kHz', child: Text('96 kHz')),
-                                DropdownMenuItem(value: '48 kHz', child: Text('48 kHz (Default)')),
-                                DropdownMenuItem(value: '44.1 kHz', child: Text('44.1 kHz')),
-                                DropdownMenuItem(value: '24 kHz', child: Text('24 kHz')),
-                                DropdownMenuItem(value: '16 kHz', child: Text('16 kHz')),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setDialogState(() {
-                                    _audioSampleRate = v;
-                                  });
-                                  setState(() {
-                                    _audioSampleRate = v;
-                                  });
-                                }
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _audioBitDepth,
-                              decoration: const InputDecoration(labelText: 'Bit Depth', isDense: true, border: OutlineInputBorder()),
-                              items: const [
-                                DropdownMenuItem(value: 'Input / Native', child: Text('Input / Native')),
-                                DropdownMenuItem(value: '32-bit Float', child: Text('32-bit Float')),
-                                DropdownMenuItem(value: '24-bit', child: Text('24-bit (Hi-Res)')),
-                                DropdownMenuItem(value: '16-bit', child: Text('16-bit')),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setDialogState(() {
-                                    _audioBitDepth = v;
-                                  });
-                                  setState(() {
-                                    _audioBitDepth = v;
-                                  });
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-
-                      // Compression Effort with Indicator Badge
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Compression Effort / Efficiency:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: _audioCompressionEffort <= 2
-                                  ? Colors.orange.withValues(alpha: 0.2)
-                                  : (_audioCompressionEffort <= 5
-                                      ? Colors.blue.withValues(alpha: 0.2)
-                                      : Colors.green.withValues(alpha: 0.2)),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(
-                                color: _audioCompressionEffort <= 2
-                                    ? Colors.orangeAccent
-                                    : (_audioCompressionEffort <= 5
-                                        ? Colors.blueAccent
-                                        : Colors.greenAccent),
-                                width: 0.8,
+                      // 5. Default Save Folder Setting
+                      const Text('Default Save Folder:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).brightness == Brightness.dark ? Colors.black26 : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: Colors.white24),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.folder_outlined, size: 18, color: HbkgColors.blueSecondary),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                context.read<AppState>().defaultWorkingFolder.isEmpty
+                                    ? 'Documents\\HBKG\\Screenshots'
+                                    : '${context.read<AppState>().defaultWorkingFolder}\\Screenshots',
+                                style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                            child: Text(
-                              _audioCompressionEffort <= 2
-                                  ? 'Effort ${_audioCompressionEffort.toInt()}/8: Fast (Low CPU)'
-                                  : (_audioCompressionEffort <= 5
-                                      ? 'Effort ${_audioCompressionEffort.toInt()}/8: Balanced'
-                                      : 'Effort ${_audioCompressionEffort.toInt()}/8: Max Compression'),
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: _audioCompressionEffort <= 2
-                                    ? Colors.orangeAccent
-                                    : (_audioCompressionEffort <= 5
-                                        ? Colors.blueAccent
-                                        : Colors.greenAccent),
+                            const SizedBox(width: 6),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                               ),
+                              icon: const Icon(Icons.folder_open, size: 14),
+                              label: const Text('Browse', style: TextStyle(fontSize: 11)),
+                              onPressed: () async {
+                                final appState = context.read<AppState>();
+                                final picked = await StorageService.pickFolder(context, initialDirectory: appState.defaultWorkingFolder);
+                                if (picked != null && picked.isNotEmpty) {
+                                  await appState.setDefaultWorkingFolder(picked);
+                                  setDialogState(() {});
+                                }
+                              },
                             ),
-                          ),
-                        ],
-                      ),
-                      Slider(
-                        value: _audioCompressionEffort,
-                        min: 0.0,
-                        max: 8.0,
-                        divisions: 8,
-                        label: 'Effort ${_audioCompressionEffort.toInt()}',
-                        onChanged: (val) {
-                          setDialogState(() {
-                            _audioCompressionEffort = val;
-                          });
-                          setState(() {
-                            _audioCompressionEffort = val;
-                          });
-                        },
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -1912,9 +1606,9 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                 FilledButton(
                   onPressed: () {
                     Navigator.of(dialogCtx).pop();
-                    _showToast(context, 'Export configuration applied.');
+                    _showToast(context, 'Screenshot options updated.');
                   },
-                  child: const Text('Apply Settings'),
+                  child: const Text('Apply'),
                 ),
               ],
             );
@@ -1924,33 +1618,263 @@ class _SlmScreenViewState extends State<SlmScreenView> {
     );
   }
 
-  Future<void> _captureScreenshotPng(BuildContext context, AppState appState) async {
-    try {
-      Uint8List? pngBytes = appState.latestDisplayFrame;
+  void _showVideoOptionsDialog(BuildContext context) {
+    showMediaRecordingSettingsDialog(context);
+  }
 
-      if (pngBytes == null && appState.isConnected) {
-        pngBytes = await appState.webXiClient.fetchDisplayImage();
+  Future<Uint8List?> _captureCurrentFrameBytes(AppState appState) async {
+    if (appState.latestDisplayFrame != null) {
+      return appState.latestDisplayFrame;
+    }
+    if (appState.isConnected) {
+      final fetched = await appState.webXiClient.fetchDisplayImage();
+      if (fetched != null) return fetched;
+    }
+    // Fallback: visual rasterization via RepaintBoundary
+    try {
+      final boundary = _screenRepaintKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary != null) {
+        final image = await boundary.toImage(pixelRatio: 1.0);
+        final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+        return byteData?.buffer.asUint8List();
+      }
+    } catch (e) {
+      debugPrint('SLM screen capture error: $e');
+    }
+    return null;
+  }
+
+  Future<void> _startVideoRecording(AppState appState) async {
+    try {
+      if (appState.autoWakeOnScreenshot && appState.isConnected) {
+        await appState.wakeSlmScreen();
       }
 
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final fileName = 'HBKG_Display_$timestamp.png';
+      appState.startRecordingKeepAwake();
+      final tempDir = await Directory.systemTemp.createTemp('hbkg_screen_rec_');
 
-      String savedPath = fileName;
-      if (!kIsWeb) {
-        try {
-          final dir = await getApplicationDocumentsDirectory();
-          final file = File('${dir.path}/$fileName');
-          if (pngBytes != null) {
-            await file.writeAsBytes(pngBytes);
-          } else {
-            await file.writeAsString('PNG snapshot captured from HBKG');
+      setState(() {
+        _videoRecordTempDir = tempDir;
+        _isRecordingVideo = true;
+        _recordedFrameCount = 0;
+      });
+
+      // Frame rate resolution
+      int fps = 4;
+      final fpsStr = appState.defaultVideoFps;
+      if (fpsStr.contains('8 FPS')) {
+        fps = 8;
+      } else if (fpsStr.contains('2 FPS')) {
+        fps = 2;
+      } else if (fpsStr.contains('1 FPS')) {
+        fps = 1;
+      } else if (fpsStr.contains('60 FPS')) {
+        fps = 60;
+      } else if (fpsStr.contains('30 FPS')) {
+        fps = 30;
+      } else if (fpsStr.contains('24 FPS')) {
+        fps = 24;
+      } else if (fpsStr.contains('15 FPS')) {
+        fps = 15;
+      } else if (fpsStr.contains('10 FPS')) {
+        fps = 10;
+      }
+
+      // Capture initial frame immediately
+      final initialFrame = await _captureCurrentFrameBytes(appState);
+      if (initialFrame != null && _videoRecordTempDir != null) {
+        _recordedFrameCount++;
+        final framePath = p.join(_videoRecordTempDir!.path, 'frame_${_recordedFrameCount.toString().padLeft(5, '0')}.png');
+        await File(framePath).writeAsBytes(initialFrame);
+      }
+
+      final intervalMs = (1000 / fps).round();
+      _videoRecordTimer?.cancel();
+      _videoRecordTimer = Timer.periodic(Duration(milliseconds: intervalMs), (_) async {
+        if (!_isRecordingVideo || _videoRecordTempDir == null) return;
+
+        final bytes = await _captureCurrentFrameBytes(appState);
+        if (bytes != null && _videoRecordTempDir != null) {
+          _recordedFrameCount++;
+          final framePath = p.join(_videoRecordTempDir!.path, 'frame_${_recordedFrameCount.toString().padLeft(5, '0')}.png');
+          await File(framePath).writeAsBytes(bytes);
+          if (mounted && _recordedFrameCount % 4 == 0) {
+            setState(() {});
           }
-          savedPath = file.path;
+        }
+      });
+
+      if (mounted) {
+        final audioLabel = appState.defaultEnableAudio ? appState.defaultAudioCodec : 'No Audio';
+        _showToast(
+          context,
+          'Started recording: ${appState.defaultVideoContainer} ($fps FPS, ${appState.defaultVideoPreset}, ${appState.defaultVideoRateControl == "CRF" ? "CRF ${appState.defaultCrfQuality.toInt()}" : "CQ ${appState.defaultCqQuality.toInt()}"}, $audioLabel)',
+        );
+      }
+    } catch (e) {
+      debugPrint('Start recording error: $e');
+      if (mounted) {
+        _showToast(context, 'Failed to start video recording: $e');
+      }
+    }
+  }
+
+  Future<void> _stopVideoRecording(AppState appState) async {
+    _videoRecordTimer?.cancel();
+    _videoRecordTimer = null;
+    appState.stopRecordingKeepAwake();
+
+    final tempDir = _videoRecordTempDir;
+    final totalFrames = _recordedFrameCount;
+
+    setState(() {
+      _isRecordingVideo = false;
+      _isEncoding = true;
+    });
+
+    try {
+      if (tempDir == null || totalFrames == 0) {
+        if (mounted) _showToast(context, 'No frames were captured during this recording.');
+        return;
+      }
+
+      final ffmpegPath = await VideoEncodingService.findFfmpegPath();
+      if (ffmpegPath == null) {
+        if (mounted) {
+          _showToast(
+            context,
+            'FFmpeg not detected. Please install FFmpeg to encode video.',
+          );
+        }
+        return;
+      }
+
+      int fps = 4;
+      final fpsStr = appState.defaultVideoFps;
+      if (fpsStr.contains('8 FPS')) {
+        fps = 8;
+      } else if (fpsStr.contains('2 FPS')) {
+        fps = 2;
+      } else if (fpsStr.contains('1 FPS')) {
+        fps = 1;
+      } else if (fpsStr.contains('60 FPS')) {
+        fps = 60;
+      } else if (fpsStr.contains('30 FPS')) {
+        fps = 30;
+      } else if (fpsStr.contains('24 FPS')) {
+        fps = 24;
+      } else if (fpsStr.contains('15 FPS')) {
+        fps = 15;
+      } else if (fpsStr.contains('10 FPS')) {
+        fps = 10;
+      }
+
+      final ext = appState.defaultVideoContainer.toLowerCase();
+      final tempOutFile = p.join(tempDir.path, 'encoded_output.$ext');
+
+      final result = await VideoEncodingService.encodeFramesToVideo(
+        framesDirectory: tempDir,
+        outputFilePath: tempOutFile,
+        fps: fps,
+        preset: appState.defaultVideoPreset,
+        tune: appState.defaultVideoProfile,
+        rateControlMode: appState.defaultVideoRateControl,
+        crfQuality: appState.defaultCrfQuality,
+        cqQuality: appState.defaultCqQuality,
+        enableAudio: appState.defaultEnableAudio,
+        audioEncoder: appState.defaultEnableAudio ? appState.defaultAudioCodec : 'None',
+        audioRateControl: appState.defaultAudioCodec == 'AAC'
+            ? appState.defaultAacMode
+            : appState.defaultOpusRateControl,
+        audioBitrate: appState.defaultAudioCodec == 'AAC' ? appState.defaultAacBitrate : appState.defaultOpusBitrate,
+        audioSampleRate: appState.defaultAudioSampleRate,
+        audioBitDepth: appState.defaultAudioBitDepth,
+        flacCompression: appState.defaultFlacCompression,
+        opusComplexity: appState.defaultOpusComplexity,
+        opusApplication: appState.defaultOpusApplication,
+        opusFrameSize: appState.defaultOpusFrameSize,
+        frameCount: totalFrames,
+      );
+
+      if (result.success && await File(tempOutFile).exists()) {
+        final videoBytes = await File(tempOutFile).readAsBytes();
+        final videoFileName = FileNamingService.generateFileName(
+          prefix: appState.fileNamePrefix,
+          type: 'Video',
+          project: appState.metadata.project,
+          location: appState.metadata.location,
+          extension: ext,
+          timestamp: DateTime.now(),
+        );
+
+        if (mounted) {
+          await StorageService.saveFile(
+            context: context,
+            appState: appState,
+            fileName: videoFileName,
+            bytes: videoBytes,
+            subFolder: 'Recordings',
+            bypassFolderConfirmation: true,
+          );
+        }
+      } else {
+        if (mounted) {
+          _showToast(
+            context,
+            'Video encoding error: ${result.errorMessage ?? "Process failed with code ${result.exitCode}"}',
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('Video stop/encoding error: $e');
+      if (mounted) {
+        _showToast(context, 'Failed to process video recording: $e');
+      }
+    } finally {
+      if (tempDir != null) {
+        try {
+          await tempDir.delete(recursive: true);
         } catch (_) {}
       }
+      if (mounted) {
+        setState(() {
+          _videoRecordTempDir = null;
+          _isEncoding = false;
+          _recordedFrameCount = 0;
+        });
+      }
+    }
+  }
+
+  Future<void> _captureScreenshotPng(BuildContext context, AppState appState) async {
+    try {
+      if (appState.autoWakeOnScreenshot && appState.isConnected) {
+        // Automatically wake SLM screen so snapshot captures fresh live frame
+        await appState.wakeSlmScreen();
+        await Future.delayed(const Duration(milliseconds: 200));
+      }
+
+      Uint8List? pngBytes = await _captureCurrentFrameBytes(appState);
+
+      final fileName = FileNamingService.generateFileName(
+        prefix: appState.fileNamePrefix,
+        type: 'Display',
+        project: appState.metadata.project,
+        location: appState.metadata.location,
+        extension: 'png',
+        timestamp: DateTime.now(),
+      );
 
       if (context.mounted) {
-        _showToast(context, 'Screenshot saved as PNG: $savedPath');
+        final dataBytes = pngBytes ?? utf8.encode('PNG snapshot captured from HBKG');
+        await StorageService.saveFile(
+          context: context,
+          appState: appState,
+          fileName: fileName,
+          bytes: dataBytes,
+          subFolder: 'Screenshots',
+          bypassFolderConfirmation: true,
+        );
       }
     } catch (e) {
       if (context.mounted) {
@@ -1960,13 +1884,10 @@ class _SlmScreenViewState extends State<SlmScreenView> {
   }
 
   void _showToast(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 2),
-        behavior: SnackBarBehavior.floating,
-      ),
+    StorageService.showNotification(
+      context,
+      message,
+      duration: const Duration(seconds: 4),
     );
   }
 }

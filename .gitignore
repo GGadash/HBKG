@@ -45,6 +45,7 @@ android/app/build/
 *.sqlite
 *.sqlite3
 *.db
+/dist/
 /exports/
 /output/
 /scratch/
