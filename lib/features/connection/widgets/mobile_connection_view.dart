@@ -45,17 +45,22 @@ class _MobileConnectionViewState extends State<MobileConnectionView> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 1. Hero Connection Status & Telemetry Card
+            // 1. Hero Connection Status & Telemetry Card (Offline/Online status in top)
             _buildHeroStatusCard(context, appState),
 
             const SizedBox(height: 14),
 
-            // 2. Field Connection Mode Selector (Direct AP vs Mobile Hotspot / LAN)
+            // 2. Field Connection Mode Selector (Direct AP vs Mobile Hotspot / Field Router / LAN)
             _buildModeSelector(context),
 
             const SizedBox(height: 14),
 
-            // 3. Dynamic Mode Guidance Card
+            // 3. Subnet Probe & Discovery Card (Scan Subnet button from desktop view)
+            _buildSubnetProbeCard(context, appState),
+
+            const SizedBox(height: 14),
+
+            // 4. Dynamic Mode Guidance Card
             if (_selectedModeIndex == 0)
               _buildApModeGuidanceCard(context, appState)
             else
@@ -63,17 +68,172 @@ class _MobileConnectionViewState extends State<MobileConnectionView> {
 
             const SizedBox(height: 14),
 
-            // 4. Touch-Friendly Manual IP & Connect Section
+            // 5. Touch-Friendly Manual IP & Connect Section
             _buildManualConnectCard(context, appState),
 
             const SizedBox(height: 14),
 
-            // 5. Hardware RTC Clock Synchronization Card
+            // 6. Hardware RTC Clock Synchronization Card
             _buildClockSyncCard(context, appState),
+
+            const SizedBox(height: 14),
+
+            // 7. Open API & Web-XI Protocol Reference (Desktop parity at bottom of tab)
+            _buildWebXiReferenceCard(context),
 
             const SizedBox(height: 16),
           ],
         ),
+      ),
+    );
+  }
+
+  // ==========================================
+  // SECTION 2B: SUBNET PROBE & DISCOVERY CARD
+  // ==========================================
+  Widget _buildSubnetProbeCard(BuildContext context, AppState appState) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = Theme.of(context).colorScheme.primary;
+
+    return Card(
+      elevation: 1,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.all(14.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 16,
+                  backgroundColor: accent.withValues(alpha: 0.15),
+                  child: Icon(Icons.radar, color: accent, size: 18),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Subnet Probe & Discovery',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Probes local subnet (192.168.137.x USB-C / Wi-Fi) for Web-XI port 80 handshake.',
+                        style: TextStyle(fontSize: 11, color: HbkgColors.adaptiveTextSecondary(context)),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 42,
+              child: FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                icon: _isDiscovering
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.search, size: 18),
+                label: Text(
+                  _isDiscovering ? 'Scanning Subnet...' : 'Scan Subnet',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                ),
+                onPressed: _isDiscovering ? null : () => _runDiscovery(appState),
+              ),
+            ),
+            if (_statusMessage != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white.withValues(alpha: 0.04) : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _lastAttemptSuccess ? Icons.check_circle_outline : Icons.info_outline,
+                      size: 14,
+                      color: _lastAttemptSuccess ? Colors.greenAccent : Colors.amberAccent,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _statusMessage!,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ==========================================
+  // SECTION 7: OPEN API & WEB-XI REFERENCE CARD
+  // ==========================================
+  Widget _buildWebXiReferenceCard(BuildContext context) {
+    return Card(
+      elevation: 1,
+      child: ExpansionTile(
+        initiallyExpanded: false,
+        leading: const Icon(Icons.help_outline, color: HbkgColors.greenLive),
+        title: const Text(
+          'Open API & Web-XI Reference',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+        ),
+        subtitle: Text(
+          'Web-XI REST endpoints, URLs, and hardware port reference',
+          style: TextStyle(fontSize: 11, color: HbkgColors.adaptiveTextSecondary(context)),
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+        children: const [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '1. Web-XI Protocol Endpoints:',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: HbkgColors.greenLive),
+              ),
+              SizedBox(height: 4),
+              Text(
+                '• Root Handshake: http://<IP>/ (returns device info and XML descriptors)\n'
+                '• Display Bitmap Stream: http://<IP>/display or /display/ (raw live PNG stream)\n'
+                '• Measurement State: http://<IP>/webxi/Applications/SLM/State\n'
+                '• Start/Pause Action: PUT http://<IP>/WebXi/Applications/SLM?Action=StartPause\n'
+                '• Acoustic Output Metrics: http://<IP>/webxi/applications/SLM/Outputs/<Parameter>\n'
+                '  (Values are in centibels: raw integer / 100.0 = dB)',
+                style: TextStyle(fontSize: 11, height: 1.45),
+              ),
+              SizedBox(height: 10),
+              Text(
+                '2. Physical Connections:',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: HbkgColors.greenLive),
+              ),
+              SizedBox(height: 4),
+              Text(
+                '• USB-C Ethernet (RNDIS): Virtual adapter typically at 192.168.137.178 or .214.\n'
+                '• Direct AP Mode: Connect to instrument Wi-Fi (default gateway 192.168.1.1).\n'
+                '• Infrastructure Wi-Fi / Hotspot: Connect phone and SLM to same Wi-Fi subnet.',
+                style: TextStyle(fontSize: 11, height: 1.4),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

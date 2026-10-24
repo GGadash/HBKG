@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/app_state.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/models/slm_state.dart';
+import '../../core/models/acoustic_data.dart';
 import '../../core/models/app_metadata.dart';
 import '../../core/session/session_manager.dart';
 import '../../core/utils/storage_service.dart';
@@ -11,6 +12,7 @@ import '../common/adjustable_split_view.dart';
 import '../common/acoustic_markers_card.dart';
 import '../metadata/metadata_dialog.dart';
 import '../slm_screen/widgets/slm_device_controls_card.dart';
+import 'widgets/dashboard_parameter_dialog.dart';
 import 'widgets/mobile_dashboard_view.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -133,6 +135,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
             const SizedBox(height: 16),
 
+            // Parameter Section Header with Customize Order Button
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.analytics_outlined, size: 18),
+                    SizedBox(width: 8),
+                    Text(
+                      'Acoustic Parameters',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  icon: const Icon(Icons.tune, size: 14),
+                  label: const Text('Customize Order', style: TextStyle(fontSize: 12)),
+                  onPressed: () => showDashboardParameterDialog(context),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 8),
+
             // Main Acoustic Parameter Grid & Measurement Control Keypad with Adjustable Divider
             AdjustableSplitView(
               initialRatio: 0.65,
@@ -147,6 +177,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   final childAspectRatio = constraints.maxWidth > 850
                       ? 1.88
                       : (constraints.maxWidth > 580 ? 1.80 : (constraints.maxWidth > 360 ? 1.70 : 2.2));
+                  final enabledParams = appState.dashboardParameterOrder
+                      .where((p) => appState.dashboardEnabledParameters.contains(p))
+                      .toList();
+                  final displayParams = enabledParams.isNotEmpty
+                      ? enabledParams
+                      : AppState.defaultDashboardParameters;
+
                   return GridView.count(
                     crossAxisCount: crossAxisCount,
                     shrinkWrap: true,
@@ -154,164 +191,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     mainAxisSpacing: 8,
                     crossAxisSpacing: 8,
                     childAspectRatio: childAspectRatio,
-                    children: [
-                      // Row 1: Primary Live Instantaneous & Integrating A-Weighted
-                      _buildParameterTile(
-                        context,
-                        title: 'LAF',
-                        subtitle: 'Fast A-Weighted (Live)',
-                        value: appState.isOffline ? '--.-' : data.laf.toStringAsFixed(1),
-                        unit: 'dB',
-                        accentColor: accent,
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LAS',
-                        subtitle: 'Slow A-Weighted (Live)',
-                        value: appState.isOffline ? '--.-' : data.las.toStringAsFixed(1),
-                        unit: 'dB',
-                        accentColor: HbkgColors.blueSecondary,
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LAI',
-                        subtitle: 'Impulse A-Weighted (Live)',
-                        value: appState.isOffline
-                            ? '--.-'
-                            : (data.lai > 0 ? data.lai.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: const Color(0xFFE879F9),
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LAeq (Meas)',
-                        subtitle: 'Cumulative Integrating Eq',
-                        value: appState.isOffline
-                            ? '--.-'
-                            : (data.hasLaeqMeas ? data.laeqMeas.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: Colors.white,
-                      ),
-
-                      // Row 2: Short-Term Eq, Spectral Eq Weightings (C & Z), Short-Term Peak
-                      _buildParameterTile(
-                        context,
-                        title: 'LAeq,t (Curr)',
-                        subtitle: 'Live Short-Term Eq (~125ms)',
-                        value: appState.isOffline ? '--.-' : data.laeqShort.toStringAsFixed(1),
-                        unit: 'dB',
-                        accentColor: const Color(0xFF67E8F9),
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LCeq (Meas)',
-                        subtitle: 'Cumulative C-Weighted Eq',
-                        value: appState.isOffline
-                            ? '--.-'
-                            : (data.hasLceq ? data.effectiveLceq.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: HbkgColors.purpleTertiary,
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LZeq (Meas)',
-                        subtitle: 'Cumulative Z-Weighted Eq',
-                        value: appState.isOffline
-                            ? '--.-'
-                            : (data.hasLzeq ? data.lzeq.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: const Color(0xFFFFD54F),
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LCpeak,1s (Curr)',
-                        subtitle: 'Live Short-Term Peak (1s)',
-                        value: appState.isOffline ? '--.-' : data.lcpeakCurrent.toStringAsFixed(1),
-                        unit: 'dB',
-                        accentColor: Colors.amberAccent,
-                      ),
-
-                      // Row 3: Cumulative Peaks & Acoustic Compliance Differences
-                      _buildParameterTile(
-                        context,
-                        title: 'LCpeak (Meas)',
-                        subtitle: 'Cumulative Measurement Peak',
-                        value: appState.isOffline
-                            ? '--.-'
-                            : (data.hasLcpeakMeas ? data.lcpeakMeas.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: data.isOverload ? HbkgColors.redOverload : HbkgColors.amberWarning,
-                        badge: data.isOverload ? 'OVERLOAD' : null,
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LZpeak (Meas)',
-                        subtitle: 'Flat Unweighted Peak',
-                        value: appState.isOffline
-                            ? '--.-'
-                            : (data.lzpeak > 0 && data.lzpeak != -32768.0 ? data.lzpeak.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: const Color(0xFFF472B6),
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LCeq - LAeq',
-                        subtitle: 'Low Freq Balance (C - A)',
-                        value: appState.isOffline
-                            ? '--.-'
-                            : ((data.hasLceq && data.hasLaeq) ? data.lceqMinusLaeq.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: Colors.cyanAccent,
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LAIeq - LAFeq',
-                        subtitle: 'Impulsive Prominence (KI)',
-                        value: appState.isOffline
-                            ? '--.-'
-                            : ((data.hasLaieq && data.hasLafeq) ? data.laieqMinusLafeq.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: const Color(0xFFFF4081),
-                      ),
-
-                      // Row 4: Live Spectral Levels & Measurement Extrema (Max / Min)
-                      _buildParameterTile(
-                        context,
-                        title: 'LCF',
-                        subtitle: 'Fast C-Weighted (Live)',
-                        value: appState.isOffline ? '--.-' : (data.lcf > 0 ? data.lcf.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: const Color(0xFF818CF8),
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LZF',
-                        subtitle: 'Fast Flat Z-Weighted (Live)',
-                        value: appState.isOffline ? '--.-' : (data.lzf > 0 ? data.lzf.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: const Color(0xFFFDE047),
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LAFmax (Meas)',
-                        subtitle: 'Max Fast A-Level Recorded',
-                        value: appState.isOffline
-                            ? '--.-'
-                            : (data.hasLafmax ? data.lafmax.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: const Color(0xFFFB923C),
-                      ),
-                      _buildParameterTile(
-                        context,
-                        title: 'LAFmin (Meas)',
-                        subtitle: 'Min Ambient Background Floor',
-                        value: appState.isOffline
-                            ? '--.-'
-                            : (data.hasLafmin ? data.lafmin.toStringAsFixed(1) : '---'),
-                        unit: 'dB',
-                        accentColor: const Color(0xFF34D399),
-                      ),
-                    ],
+                    children: displayParams
+                        .map((paramKey) => _buildTileForParam(context, paramKey, appState, data, accent))
+                        .toList(),
                   );
                 },
               ),
@@ -768,6 +650,226 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildTileForParam(
+    BuildContext context,
+    String paramKey,
+    AppState appState,
+    AcousticData data,
+    Color defaultAccent,
+  ) {
+    final isOffline = appState.isOffline;
+    switch (paramKey) {
+      case 'LAeq':
+        return _buildParameterTile(
+          context,
+          title: 'LAeq (Meas)',
+          subtitle: 'Cumulative Integrating Eq',
+          value: isOffline
+              ? '--.-'
+              : (data.hasLaeqMeas
+                  ? data.laeqMeas.toStringAsFixed(1)
+                  : (data.hasLaeq ? data.laeq.toStringAsFixed(1) : '---')),
+          unit: 'dB',
+          accentColor: Colors.white,
+        );
+      case 'LAF10':
+        return _buildParameterTile(
+          context,
+          title: 'LAF10',
+          subtitle: 'Statistical Percentile (L10)',
+          value: isOffline ? '--.-' : (data.hasLaf10 ? data.laf10.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: const Color(0xFF38BDF8),
+        );
+      case 'LAF50':
+        return _buildParameterTile(
+          context,
+          title: 'LAF50',
+          subtitle: 'Statistical Percentile (L50 Median)',
+          value: isOffline ? '--.-' : (data.hasLaf50 ? data.laf50.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: const Color(0xFF34D399),
+        );
+      case 'LAF90':
+        return _buildParameterTile(
+          context,
+          title: 'LAF90',
+          subtitle: 'Statistical Percentile (L90 Floor)',
+          value: isOffline ? '--.-' : (data.hasLaf90 ? data.laf90.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: const Color(0xFFA78BFA),
+        );
+      case 'LAIeq - LAFeq':
+        return _buildParameterTile(
+          context,
+          title: 'LAIeq - LAFeq',
+          subtitle: 'Impulsive Prominence (KI)',
+          value: isOffline
+              ? '--.-'
+              : ((data.hasLaieq && data.hasLafeq)
+                  ? data.laieqMinusLafeq.toStringAsFixed(1)
+                  : '---'),
+          unit: 'dB',
+          accentColor: const Color(0xFFFF4081),
+        );
+      case 'LCFeq - LAFeq':
+      case 'LCeq - LAeq':
+        return _buildParameterTile(
+          context,
+          title: 'LCFeq - LAFeq',
+          subtitle: 'Low Freq Balance (C - A)',
+          value: isOffline
+              ? '--.-'
+              : ((data.hasLceq && data.hasLaeq)
+                  ? data.lceqMinusLaeq.toStringAsFixed(1)
+                  : '---'),
+          unit: 'dB',
+          accentColor: Colors.cyanAccent,
+        );
+      case 'LAF':
+        return _buildParameterTile(
+          context,
+          title: 'LAF',
+          subtitle: 'Fast A-Weighted (Live)',
+          value: isOffline ? '--.-' : data.laf.toStringAsFixed(1),
+          unit: 'dB',
+          accentColor: defaultAccent,
+        );
+      case 'LAS':
+        return _buildParameterTile(
+          context,
+          title: 'LAS',
+          subtitle: 'Slow A-Weighted (Live)',
+          value: isOffline ? '--.-' : data.las.toStringAsFixed(1),
+          unit: 'dB',
+          accentColor: HbkgColors.blueSecondary,
+        );
+      case 'LAI':
+        return _buildParameterTile(
+          context,
+          title: 'LAI',
+          subtitle: 'Impulse A-Weighted (Live)',
+          value: isOffline
+              ? '--.-'
+              : (data.lai > 0 ? data.lai.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: const Color(0xFFE879F9),
+        );
+      case 'LCF':
+        return _buildParameterTile(
+          context,
+          title: 'LCF',
+          subtitle: 'Fast C-Weighted (Live)',
+          value: isOffline ? '--.-' : (data.lcf > 0 ? data.lcf.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: const Color(0xFF818CF8),
+        );
+      case 'LZF':
+        return _buildParameterTile(
+          context,
+          title: 'LZF',
+          subtitle: 'Fast Flat Z-Weighted (Live)',
+          value: isOffline ? '--.-' : (data.lzf > 0 ? data.lzf.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: const Color(0xFFFDE047),
+        );
+      case 'LAeq,t':
+        return _buildParameterTile(
+          context,
+          title: 'LAeq,t (Curr)',
+          subtitle: 'Live Short-Term Eq (~125ms)',
+          value: isOffline ? '--.-' : data.laeqShort.toStringAsFixed(1),
+          unit: 'dB',
+          accentColor: const Color(0xFF67E8F9),
+        );
+      case 'LCeq':
+        return _buildParameterTile(
+          context,
+          title: 'LCeq (Meas)',
+          subtitle: 'Cumulative C-Weighted Eq',
+          value: isOffline
+              ? '--.-'
+              : (data.hasLceq ? data.effectiveLceq.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: HbkgColors.purpleTertiary,
+        );
+      case 'LZeq':
+        return _buildParameterTile(
+          context,
+          title: 'LZeq (Meas)',
+          subtitle: 'Cumulative Z-Weighted Eq',
+          value: isOffline
+              ? '--.-'
+              : (data.hasLzeq ? data.lzeq.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: const Color(0xFFFFD54F),
+        );
+      case 'LCpeak,1s':
+        return _buildParameterTile(
+          context,
+          title: 'LCpeak,1s (Curr)',
+          subtitle: 'Live Short-Term Peak (1s)',
+          value: isOffline ? '--.-' : data.lcpeakCurrent.toStringAsFixed(1),
+          unit: 'dB',
+          accentColor: Colors.amberAccent,
+        );
+      case 'LCpeak':
+        return _buildParameterTile(
+          context,
+          title: 'LCpeak (Meas)',
+          subtitle: 'Cumulative Measurement Peak',
+          value: isOffline
+              ? '--.-'
+              : (data.hasLcpeakMeas ? data.lcpeakMeas.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: data.isOverload ? HbkgColors.redOverload : HbkgColors.amberWarning,
+          badge: data.isOverload ? 'OVERLOAD' : null,
+        );
+      case 'LZpeak':
+        return _buildParameterTile(
+          context,
+          title: 'LZpeak (Meas)',
+          subtitle: 'Flat Unweighted Peak',
+          value: isOffline
+              ? '--.-'
+              : (data.lzpeak > 0 && data.lzpeak != -32768.0 ? data.lzpeak.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: const Color(0xFFF472B6),
+        );
+      case 'LAFmax':
+        return _buildParameterTile(
+          context,
+          title: 'LAFmax (Meas)',
+          subtitle: 'Max Fast A-Level Recorded',
+          value: isOffline
+              ? '--.-'
+              : (data.hasLafmax ? data.lafmax.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: const Color(0xFFFB923C),
+        );
+      case 'LAFmin':
+        return _buildParameterTile(
+          context,
+          title: 'LAFmin (Meas)',
+          subtitle: 'Min Ambient Background Floor',
+          value: isOffline
+              ? '--.-'
+              : (data.hasLafmin ? data.lafmin.toStringAsFixed(1) : '---'),
+          unit: 'dB',
+          accentColor: const Color(0xFF34D399),
+        );
+      default:
+        return _buildParameterTile(
+          context,
+          title: paramKey,
+          subtitle: 'Acoustic Metric',
+          value: isOffline ? '--.-' : '---',
+          unit: 'dB',
+          accentColor: defaultAccent,
+        );
+    }
   }
 
   Widget _buildParameterTile(

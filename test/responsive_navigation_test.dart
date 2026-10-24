@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hbkg/app.dart';
 import 'package:hbkg/features/dashboard/dashboard_screen.dart';
+import 'package:hbkg/features/connection/connection_screen.dart';
 import 'package:hbkg/features/frequency/frequency_analysis_screen.dart';
 import 'package:hbkg/features/shell/widgets/mobile_more_sheet.dart';
 import 'package:hbkg/features/slm_screen/slm_screen_view.dart';
@@ -65,9 +66,9 @@ void main() {
       // Bottom NavigationBar MUST be present on Mobile
       expect(find.byType(NavigationBar), findsOneWidget);
 
-      // Verify exactly 4 primary destinations on Mobile
+      // Verify exactly 5 primary destinations on Mobile
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-      expect(navBar.destinations.length, equals(4));
+      expect(navBar.destinations.length, equals(5));
 
       // Initial screen is Dashboard
       expect(find.byType(DashboardScreen), findsOneWidget);
@@ -90,7 +91,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(FrequencyAnalysisScreen), findsOneWidget);
 
-      // Tap Destination 3 ('More') -> Opens MobileMoreSheet modal bottom sheet
+      // Tap Destination 3 ('Connection')
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ConnectionScreen), findsOneWidget);
+
+      // Tap Destination 4 ('More') -> Opens MobileMoreSheet modal bottom sheet
       await tester.tap(find.text('More'));
       await tester.pumpAndSettle();
       expect(find.byType(MobileMoreSheet), findsOneWidget);
@@ -104,7 +110,7 @@ void main() {
       expect(find.byType(DataTableScreen), findsOneWidget);
       expect(find.byType(MobileMoreSheet), findsNothing);
 
-      // On a secondary screen (index >= 3), mobile AppBar shows back button
+      // On a secondary screen (index > 3), mobile AppBar shows back button
       final backButton = find.byTooltip('Back to Dashboard');
       expect(backButton, findsOneWidget);
 

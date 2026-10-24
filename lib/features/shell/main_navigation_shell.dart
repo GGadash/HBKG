@@ -383,9 +383,9 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
           bottomNavigationBar: isDesktop
               ? null
               : NavigationBar(
-                  selectedIndex: _selectedIndex <= 2 ? _selectedIndex : 3,
+                  selectedIndex: _selectedIndex <= 3 ? _selectedIndex : 4,
                   onDestinationSelected: (index) {
-                    if (index < 3) {
+                    if (index < 4) {
                       setState(() => _selectedIndex = index);
                     } else {
                       showMobileMoreSheet(
@@ -412,6 +412,11 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                       icon: Icon(Icons.equalizer_outlined),
                       selectedIcon: Icon(Icons.equalizer),
                       label: 'Spectrum',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.link_outlined),
+                      selectedIcon: Icon(Icons.link),
+                      label: 'Connection',
                     ),
                     NavigationDestination(
                       icon: Icon(Icons.grid_view_outlined),

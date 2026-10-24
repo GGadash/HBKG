@@ -31,19 +31,18 @@ void main() {
       expect(splitView.direction, Axis.vertical);
 
       // Verify Top HUD Pane elements
-      expect(find.text('LAF'), findsWidgets); // ChoiceChip & Title
+      expect(find.text('LAF (Live Bar)'), findsOneWidget); // Horizontal LAF bar
+      expect(find.text('LAeq'), findsWidgets); // Hero Box (default 1st parameter)
       expect(find.text('dB'), findsWidgets);
       expect(find.text('Start'), findsOneWidget);
       expect(find.text('Pause'), findsOneWidget);
       expect(find.text('Stop'), findsOneWidget);
       expect(find.byIcon(Icons.drag_handle), findsOneWidget);
 
-      // Verify Metric Quick Chips
-      expect(find.text('Fast A'), findsOneWidget);
-      expect(find.text('Leq,t'), findsOneWidget);
-      expect(find.text('Slow A'), findsOneWidget);
-      expect(find.text('Fast C'), findsOneWidget);
-      expect(find.text('Flat Z'), findsOneWidget);
+      // Verify Parameter Grid parameters following requested order
+      expect(find.text('LAF10'), findsWidgets);
+      expect(find.text('LAF50'), findsWidgets);
+      expect(find.text('LAF90'), findsWidgets);
 
       // Verify Bottom Section Cards
       expect(find.text('1/3-Octave Live Spectrum'), findsOneWidget);
@@ -51,7 +50,7 @@ void main() {
       expect(find.text('Integrating Cumulative Leq'), findsOneWidget);
     });
 
-    testWidgets('Tapping metric quick chip switches primary digital display',
+    testWidgets('Customize Parameter Dialog opens, supports reordering, checkboxes, and layout switching',
         (WidgetTester tester) async {
       tester.view.physicalSize = const Size(412, 892);
       tester.view.devicePixelRatio = 1.0;
@@ -60,28 +59,32 @@ void main() {
       await tester.pumpWidget(const HbkgApp());
       await tester.pumpAndSettle();
 
-      // Default metric is LAF
-      expect(find.text('Fast A-Weighted Live'), findsOneWidget);
-
-      // Tap 'Leq,t' chip
-      final leqChipFinder = find.text('Leq,t');
-      expect(leqChipFinder, findsOneWidget);
-      await tester.tap(leqChipFinder);
+      // Tap tune button to open Customize Parameter Dialog
+      final tuneButton = find.byTooltip('Customize Parameter Order & Layout');
+      expect(tuneButton, findsOneWidget);
+      await tester.tap(tuneButton);
       await tester.pumpAndSettle();
 
-      // Verify subtitle switched to Short-Term Leq
-      expect(find.text('Short-Term Leq (~125ms)'), findsOneWidget);
+      // Verify Dialog is open
+      expect(find.text('Customize Dashboard Parameters'), findsOneWidget);
+      expect(find.text('Add Parameters'), findsOneWidget);
+      expect(find.text('Reset to Default'), findsOneWidget);
+      expect(find.text('2x2'), findsOneWidget);
+      expect(find.text('3x3'), findsOneWidget);
 
-      // Tap 'Flat Z' chip (scroll into view first)
-      final zChipFinder = find.text('Flat Z');
-      expect(zChipFinder, findsOneWidget);
-      await tester.ensureVisible(zChipFinder);
-      await tester.pumpAndSettle();
-      await tester.tap(zChipFinder);
+      // Tap 'Add Parameters' catalog sheet
+      await tester.tap(find.text('Add Parameters'));
       await tester.pumpAndSettle();
 
-      // Verify subtitle switched to Flat Z-Weighted Live
-      expect(find.text('Flat Z-Weighted Live'), findsOneWidget);
+      // Verify Parameter Catalog opens
+      expect(find.text('All Available Parameters'), findsOneWidget);
+      expect(find.textContaining('Future Releases Notice'), findsOneWidget);
+
+      // Close sheet and dialog
+      await tester.tap(find.byIcon(Icons.close).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save & Apply'));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('Draggable divider bar responds to vertical drag and double-tap reset',

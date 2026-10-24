@@ -915,7 +915,40 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
 
     if (items.isEmpty) return const SizedBox();
 
-    // Overlapping broadband total
+    if (_barStyle == OctaveBarStyle.grouped) {
+      // Grouped style: 3 separate columns for A, C, Z totals within the identical Total width, no gap between them
+      int groupedOrder(String lbl) {
+        if (lbl == 'Z') return 1;
+        if (lbl == 'C') return 2;
+        return 3;
+      }
+      final groupedItems = List.of(items)..sort((a, b) => groupedOrder(a.$3).compareTo(groupedOrder(b.$3)));
+
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: groupedItems.map((item) {
+          final fraction = ((item.$1 - minDb) / rangeDb).clamp(0.01, 1.0);
+          return Expanded(
+            child: FractionallySizedBox(
+              heightFactor: fraction,
+              alignment: Alignment.bottomCenter,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: item.$2,
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
+                  border: Border.all(
+                    color: isHovered ? Colors.amberAccent : Colors.black26,
+                    width: isHovered ? 1.0 : 0.5,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      );
+    }
+
+    // Overlapping broadband total (default)
     int orderPriority(String lbl) {
       if (lbl == 'Z') return 1;
       if (lbl == 'C') return 2;

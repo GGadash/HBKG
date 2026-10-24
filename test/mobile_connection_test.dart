@@ -24,16 +24,10 @@ void main() {
       await tester.pumpWidget(const HbkgApp());
       await tester.pumpAndSettle();
 
-      // Navigate to 'More' Hub tab on mobile
-      final moreTab = find.text('More');
-      expect(moreTab, findsOneWidget);
-      await tester.tap(moreTab);
-      await tester.pumpAndSettle();
-
-      // Tap 'Connection' in More Hub
-      final connectionItem = find.text('Connection');
-      expect(connectionItem, findsWidgets);
-      await tester.tap(connectionItem.first);
+      // Navigate to 'Connection' tab on mobile NavigationBar (5th button milestone)
+      final connectionNav = find.widgetWithText(NavigationDestination, 'Connection');
+      expect(connectionNav, findsOneWidget);
+      await tester.tap(connectionNav);
       await tester.pumpAndSettle();
 
       // 1. MobileConnectionView must be active
@@ -79,9 +73,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Navigate to Connection screen
-      await tester.tap(find.text('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Connection').first);
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
       await tester.pumpAndSettle();
 
       // Initial state: AP Mode
@@ -94,7 +86,7 @@ void main() {
 
       // Verify Hotspot / LAN card is active
       expect(find.text('Mobile Hotspot & Local Subnet LAN'), findsOneWidget);
-      expect(find.text('Scan Subnet'), findsOneWidget);
+      expect(find.text('Scan Subnet'), findsWidgets);
       expect(find.text('192.168.137.214 (LAN)'), findsWidgets);
 
       // Switch back to Instrument AP Mode
@@ -114,9 +106,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Navigate to Connection screen
-      await tester.tap(find.text('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Connection').first);
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
       await tester.pumpAndSettle();
 
       // Tap 'Launch Simulated Demo Studio'
@@ -151,9 +141,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Navigate to Connection screen and activate demo
-      await tester.tap(find.text('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Connection').first);
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Launch Simulated Demo Studio'));
@@ -201,9 +189,7 @@ void main() {
       await tester.pumpWidget(const HbkgApp());
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Connection').first);
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
       await tester.pumpAndSettle();
 
       // Ensure 192.168.137.214 (LAN) chip is visible
@@ -228,9 +214,7 @@ void main() {
       await tester.pumpWidget(const HbkgApp());
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Connection').first);
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
       await tester.pumpAndSettle();
 
       // Ensure switch is visible
@@ -260,9 +244,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // In landscape phone, navigate to Connection
-      await tester.tap(find.text('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Connection').first);
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
       await tester.pumpAndSettle();
 
       // Must render MobileConnectionView cleanly

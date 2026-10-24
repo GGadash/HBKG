@@ -553,6 +553,15 @@ class WebXiClient {
         final rawLafmin = jsonMap['LAFmin'];
         final double lafmin = (rawLafmin is num && rawLafmin != -32768) ? rawLafmin / 100.0 : -32768.0;
 
+        final rawLaf10 = jsonMap['LAFN2'] ?? jsonMap['LAN2'] ?? jsonMap['LN2'] ?? jsonMap['LAF10'] ?? jsonMap['LA10'];
+        final double laf10 = (rawLaf10 is num && rawLaf10 != -32768) ? rawLaf10 / 100.0 : -32768.0;
+
+        final rawLaf50 = jsonMap['LAFN3'] ?? jsonMap['LAN3'] ?? jsonMap['LN3'] ?? jsonMap['LAF50'] ?? jsonMap['LA50'];
+        final double laf50 = (rawLaf50 is num && rawLaf50 != -32768) ? rawLaf50 / 100.0 : -32768.0;
+
+        final rawLaf90 = jsonMap['LAFN4'] ?? jsonMap['LAN4'] ?? jsonMap['LN4'] ?? jsonMap['LAF90'] ?? jsonMap['LA90'];
+        final double laf90 = (rawLaf90 is num && rawLaf90 != -32768) ? rawLaf90 / 100.0 : -32768.0;
+
         // Helper to extract a 36-band centibel array or return empty
         List<double> parseBandList(dynamic raw) {
           if (raw is List) {
@@ -696,6 +705,9 @@ class WebXiClient {
           laeqShort: laeqShort,
           lafmax: lafmax,
           lafmin: lafmin,
+          laf10: laf10,
+          laf50: laf50,
+          laf90: laf90,
           lceq: lceq,
           lzeq: lzeq,
           spectrum13OctaveLzf: spectrumLzf,

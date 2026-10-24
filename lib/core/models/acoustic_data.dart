@@ -26,6 +26,11 @@ class AcousticData {
   final double lafmax; // Maximum Fast A-weighted sound level recorded
   final double lafmin; // Minimum Fast A-weighted sound level recorded
 
+  // Broadband Statistical Percentile Levels (L10, L50, L90)
+  final double laf10;
+  final double laf50;
+  final double laf90;
+
   // Live Instantaneous Fast (F, ~250ms) per band
   final List<double> spectrum13OctaveLzf;
   final List<double> spectrum13OctaveLcf;
@@ -93,6 +98,9 @@ class AcousticData {
     double? laeqShort,
     double? lafmax,
     double? lafmin,
+    double? laf10,
+    double? laf50,
+    double? laf90,
     List<double>? spectrum13Octave, // Legacy alias for spectrum13OctaveLzf
     List<double>? spectrum13OctaveLzeq, // Legacy alias for spectrum13OctaveLzeqCumulative
     List<double>? spectrum13OctaveLzf,
@@ -132,6 +140,9 @@ class AcousticData {
         laeqShort = laeqShort ?? (lafeq > 0 ? lafeq : (laf > 0 ? laf : laeq)),
         lafmax = (lafmax != null && lafmax > 0) ? lafmax : (laf > 0 ? laf : -32768.0),
         lafmin = (lafmin != null && lafmin > 0) ? lafmin : (laf > 0 ? laf : -32768.0),
+        laf10 = (laf10 != null && laf10 > 0 && laf10 != -32768.0) ? laf10 : -32768.0,
+        laf50 = (laf50 != null && laf50 > 0 && laf50 != -32768.0) ? laf50 : -32768.0,
+        laf90 = (laf90 != null && laf90 > 0 && laf90 != -32768.0) ? laf90 : -32768.0,
         spectrum13OctaveLzf = spectrum13OctaveLzf ?? spectrum13Octave ?? const [],
         spectrum13OctaveLcf = spectrum13OctaveLcf ?? const [],
         spectrum13OctaveLaf = spectrum13OctaveLaf ?? const [],
@@ -155,6 +166,9 @@ class AcousticData {
   bool get hasLaeqMeas => laeqMeas > 0 && laeqMeas != -32768.0;
   bool get hasLafmax => lafmax > 0 && lafmax != -32768.0;
   bool get hasLafmin => lafmin > 0 && lafmin != -32768.0;
+  bool get hasLaf10 => laf10 > 0 && laf10 != -32768.0;
+  bool get hasLaf50 => laf50 > 0 && laf50 != -32768.0;
+  bool get hasLaf90 => laf90 > 0 && laf90 != -32768.0;
 
   // Backward compatibility getters
   List<double> get spectrum13Octave => spectrum13OctaveLzf;
@@ -175,6 +189,9 @@ class AcousticData {
     laieq: 0.0,
     lafmax: 0.0,
     lafmin: 0.0,
+    laf10: -32768.0,
+    laf50: -32768.0,
+    laf90: -32768.0,
     lceq: 0.0,
     lzeq: 0.0,
     spectrum13Octave: const [],
@@ -203,6 +220,8 @@ class AcousticData {
   double get effectiveLaieq => hasLaieq ? (laieq >= 0 && laieq != -32768.0 ? laieq : laeq + (lai - laf)) : -32768.0;
 
   double get lceqMinusLaeq => (hasLceq && hasLaeq) ? (effectiveLceq - laeq) : -32768.0;
+  double get lcfeqMinusLafeq => lceqMinusLaeq; // Alias for low-frequency balance (LCFeq - LAFeq / LCeq - LAeq)
+  bool get hasLcfeqMinusLafeq => hasLceq && hasLaeq;
   double get laieqMinusLafeq => (hasLaieq && hasLafeq) ? (effectiveLaieq - effectiveLafeq) : -32768.0; // Prominence of impulsive noise
 
   static String formatDb(double val) {
@@ -228,6 +247,9 @@ class AcousticData {
       'laeqShort': laeqShort,
       'lafmax': lafmax,
       'lafmin': lafmin,
+      'laf10': laf10,
+      'laf50': laf50,
+      'laf90': laf90,
       'lceq': lceq,
       'lzeq': lzeq,
       'lcf': lcf,
@@ -282,6 +304,9 @@ class AcousticData {
       laeqShort: (map['laeqShort'] as num?)?.toDouble(),
       lafmax: (map['lafmax'] as num?)?.toDouble(),
       lafmin: (map['lafmin'] as num?)?.toDouble(),
+      laf10: (map['laf10'] as num?)?.toDouble(),
+      laf50: (map['laf50'] as num?)?.toDouble(),
+      laf90: (map['laf90'] as num?)?.toDouble(),
       lceq: (map['lceq'] as num).toDouble(),
       lzeq: (map['lzeq'] as num).toDouble(),
       lcf: (map['lcf'] as num?)?.toDouble(),

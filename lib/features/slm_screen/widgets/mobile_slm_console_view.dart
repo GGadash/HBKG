@@ -12,6 +12,7 @@ import '../../../core/services/video_encoding_service.dart';
 import '../../../core/utils/file_naming.dart';
 import '../../../core/utils/storage_service.dart';
 import '../../../theme/hbkg_style.dart';
+import '../../common/adjustable_split_view.dart';
 import '../media_recording_dialog.dart';
 import 'slm_display_lcd.dart';
 
@@ -310,45 +311,76 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
     final accent = Theme.of(context).colorScheme.primary;
 
     return SafeArea(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          return SingleChildScrollView(
-            physics: const ClampingScrollPhysics(),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: IntrinsicHeight(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // 1. Hardware Status Light Ring Banner
-                    _buildStatusLightRingBanner(context, appState),
+      child: AdjustableSplitView(
+        direction: Axis.vertical,
+        initialRatio: 0.46,
+        minRatio: 0.20,
+        maxRatio: 0.78,
+        dividerSize: 20.0,
+        firstChild: _buildTopScreenSection(context, appState, isDark, accent),
+        secondChild: _buildBottomControlsSection(context, appState, isDark, accent),
+      ),
+    );
+  }
 
-                    const SizedBox(height: 6),
+  Widget _buildTopScreenSection(
+    BuildContext context,
+    AppState appState,
+    bool isDark,
+    Color accent,
+  ) {
+    return Container(
+      color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. Hardware Status Light Ring Banner
+          _buildStatusLightRingBanner(context, appState),
 
-                    // 2. Mirrored LCD Screen Container with Pinch-to-Zoom
-                    _buildMirroredLcdContainer(context, appState, isDark, accent),
+          const SizedBox(height: 4),
 
-                    const SizedBox(height: 8),
-
-                    // 3. Tactile Hardware Keypad Console
-                    Expanded(
-                      child: Center(
-                        child: _buildTactileKeypadConsole(context, appState, isDark, accent),
-                      ),
-                    ),
-
-                    const SizedBox(height: 8),
-
-                    // 4. Floating Action & Media Capture Bar
-                    _buildFloatingMediaBar(context, appState, isDark, accent),
-
-                    const SizedBox(height: 8),
-                  ],
-                ),
+          // 2. Mirrored LCD Screen Container with Pinch-to-Zoom
+          Expanded(
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: 240 / 320, // Strict native 3:4 aspect ratio of HBK 2255
+                child: _buildMirroredLcdContainer(context, appState, isDark, accent),
               ),
             ),
-          );
-        },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBottomControlsSection(
+    BuildContext context,
+    AppState appState,
+    bool isDark,
+    Color accent,
+  ) {
+    return Container(
+      color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+      padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 3. Tactile Hardware Keypad Console
+          Expanded(
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: _buildTactileKeypadConsole(context, appState, isDark, accent),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 4),
+
+          // 4. Floating Action & Media Capture Bar (Screenshot & Record integrated inside controls)
+          _buildFloatingMediaBar(context, appState, isDark, accent),
+        ],
       ),
     );
   }
@@ -550,7 +582,6 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
     Color accent,
   ) {
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF0F172A) : const Color(0xFF1E293B),
         borderRadius: BorderRadius.circular(16),
@@ -564,57 +595,54 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(14),
-        child: AspectRatio(
-          aspectRatio: 240 / 320, // Strict native 3:4 aspect ratio of HBK 2255
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // Zoomable and Pannable LCD
-              InteractiveViewer(
-                transformationController: _transformController,
-                minScale: 1.0,
-                maxScale: 4.0,
-                child: Center(
-                  child: SlmDisplayLcd(
-                    scale: 1.0,
-                    repaintKey: _screenRepaintKey,
-                    onWake: () => setState(() {}),
-                  ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Zoomable and Pannable LCD
+            InteractiveViewer(
+              transformationController: _transformController,
+              minScale: 1.0,
+              maxScale: 4.0,
+              child: Center(
+                child: SlmDisplayLcd(
+                  scale: 1.0,
+                  repaintKey: _screenRepaintKey,
+                  onWake: () => setState(() {}),
                 ),
               ),
+            ),
 
-              // Zoom hint overlay (bottom right)
-              Positioned(
-                bottom: 8,
-                right: 8,
-                child: InkWell(
-                  onTap: () {
-                    _transformController.value = Matrix4.identity();
-                    _showToast('Zoom reset to fit');
-                  },
-                  borderRadius: BorderRadius.circular(4),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.65),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.pinch, size: 12, color: Colors.white70),
-                        SizedBox(width: 4),
-                        Text(
-                          'Pinch 1x–4x',
-                          style: TextStyle(fontSize: 9, color: Colors.white70),
-                        ),
-                      ],
-                    ),
+            // Zoom hint overlay (bottom right)
+            Positioned(
+              bottom: 8,
+              right: 8,
+              child: InkWell(
+                onTap: () {
+                  _transformController.value = Matrix4.identity();
+                  _showToast('Zoom reset to fit');
+                },
+                borderRadius: BorderRadius.circular(4),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.pinch, size: 12, color: Colors.white70),
+                      SizedBox(width: 4),
+                      Text(
+                        'Pinch 1x–4x',
+                        style: TextStyle(fontSize: 9, color: Colors.white70),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

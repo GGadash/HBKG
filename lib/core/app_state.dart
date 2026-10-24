@@ -119,6 +119,37 @@ class AppState extends ChangeNotifier {
   // Active loaded measurement for Frequency Analysis (3/4 parameter saved mode)
   SavedOctaveMeasurement? _activeSavedMeasurement;
 
+  // Customizable Dashboard Acoustic Parameters
+  static const List<String> defaultDashboardParameters = [
+    'LAeq',
+    'LAF10',
+    'LAF50',
+    'LAF90',
+    'LAIeq - LAFeq',
+    'LCFeq - LAFeq',
+    'LAF',
+    'LAS',
+    'LAI',
+    'LCF',
+    'LZF',
+    'LAeq,t',
+    'LCeq',
+    'LZeq',
+    'LCpeak,1s',
+    'LCpeak',
+    'LZpeak',
+    'LAFmax',
+    'LAFmin',
+  ];
+
+  List<String> _dashboardParameterOrder = List.of(defaultDashboardParameters);
+  Set<String> _dashboardEnabledParameters = Set.of(defaultDashboardParameters);
+  String _mobileParameterArrangement = 'auto'; // 'auto', '2x2', '3x3'
+
+  List<String> get dashboardParameterOrder => List.unmodifiable(_dashboardParameterOrder);
+  Set<String> get dashboardEnabledParameters => Set.unmodifiable(_dashboardEnabledParameters);
+  String get mobileParameterArrangement => _mobileParameterArrangement;
+
   AppState({required this.sessionManager}) {
     _demoData = demoEngine.generateSample();
     _init();
@@ -295,6 +326,18 @@ class AppState extends ChangeNotifier {
     _autoPushGps = prefs.getBool('auto_push_gps') ?? false;
     _annotationGpsUncertainty = prefs.getDouble('annotation_gps_uncertainty') ?? 5.0;
     _annotationGpsNote = prefs.getString('annotation_gps_note') ?? '';
+
+    // Load Dashboard Parameter Customization
+    final savedOrder = prefs.getStringList('dashboard_param_order');
+    if (savedOrder != null && savedOrder.isNotEmpty) {
+      _dashboardParameterOrder = List.of(savedOrder);
+    }
+    final savedEnabled = prefs.getStringList('dashboard_enabled_params');
+    if (savedEnabled != null && savedEnabled.isNotEmpty) {
+      _dashboardEnabledParameters = savedEnabled.toSet();
+    }
+    _mobileParameterArrangement = prefs.getString('mobile_param_arrangement') ?? 'auto';
+
     await markerEngine.loadCustomLabels();
 
     // Wire marker engine context provider for relative measurement offsets and SLM hardware timestamps
@@ -1247,6 +1290,61 @@ class AppState extends ChangeNotifier {
       }
       return false;
     }
+  }
+
+  // ==========================================
+  // DASHBOARD PARAMETER ORDER & VISIBILITY
+  // ==========================================
+
+  Future<void> setDashboardParameterOrder(List<String> newOrder) async {
+    _dashboardParameterOrder = List.of(newOrder);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('dashboard_param_order', _dashboardParameterOrder);
+  }
+
+  Future<void> toggleDashboardParameter(String param, bool enabled) async {
+    if (enabled) {
+      _dashboardEnabledParameters.add(param);
+      if (!_dashboardParameterOrder.contains(param)) {
+        _dashboardParameterOrder.add(param);
+      }
+    } else {
+      _dashboardEnabledParameters.remove(param);
+    }
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('dashboard_enabled_params', _dashboardEnabledParameters.toList());
+    await prefs.setStringList('dashboard_param_order', _dashboardParameterOrder);
+  }
+
+  Future<void> addDashboardParameter(String param) async {
+    if (!_dashboardParameterOrder.contains(param)) {
+      _dashboardParameterOrder.add(param);
+    }
+    _dashboardEnabledParameters.add(param);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('dashboard_param_order', _dashboardParameterOrder);
+    await prefs.setStringList('dashboard_enabled_params', _dashboardEnabledParameters.toList());
+  }
+
+  Future<void> resetDashboardParametersToDefault() async {
+    _dashboardParameterOrder = List.of(defaultDashboardParameters);
+    _dashboardEnabledParameters = Set.of(defaultDashboardParameters);
+    _mobileParameterArrangement = 'auto';
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('dashboard_param_order');
+    await prefs.remove('dashboard_enabled_params');
+    await prefs.remove('mobile_param_arrangement');
+  }
+
+  Future<void> setMobileParameterArrangement(String mode) async {
+    _mobileParameterArrangement = mode;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('mobile_param_arrangement', mode);
   }
 
   @override
