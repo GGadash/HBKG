@@ -28,7 +28,7 @@ jobs:
         run: flutter pub get
 
       - name: Run static analysis
-        run: dart analyze --no-fatal-infos lib test
+        run: dart analyze lib test
 
       - name: Run automated test suite
         run: flutter test --reporter expanded
