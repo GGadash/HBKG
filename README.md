@@ -302,6 +302,17 @@ Pre-built binaries are published on the [GitHub Releases](https://github.com/GGa
 > **Understanding Standalone Execution in Flutter Desktop:**
 > In Flutter for Windows, `hbkg.exe` (~71 KB) is the native host process entry point. It requires its accompanying sibling runtime libraries (`flutter_windows.dll`, `sqlite3.dll`), optional `ffmpeg.exe` for media transcoding/recording, and the `data/` directory (which houses `app.so`—the compiled ~13.9 MB AOT machine-code engine containing all Dart acoustic math, models, and UI). The **Portable ZIP package** packages all these components together so that the application runs out of the box anywhere.
 
+### Quick Installation for End Users (GitHub Download or Shared Files)
+
+* **Windows (`HBKG_Studio_v2.0.0_Windows_x64_Portable.zip`):**
+  1. Right-click the `.zip` file &rarr; **Extract All...** into any folder (do not run directly from inside the compressed `.zip` preview).
+  2. Double-click **`hbkg.exe`**. *(If Windows Defender SmartScreen displays "Windows protected your PC" because the binary is not EV code-signed, click **More info &rarr; Run anyway**).*
+* **Android (`HBKG_Studio_v2.0.0_Android_Release.apk`, Android 10+):**
+  1. Copy or download the `.apk` file to your Android phone and tap it in your File Manager / Browser downloads.
+  2. If prompted, enable **Allow from this source** for your browser or file manager.
+  3. Because HBKG is distributed directly (not via Google Play Store), Android / Google Play Protect may warn about an unrecognized developer or unsigned/self-signed app &rarr; tap **More details &rarr; Install anyway** (or **Install**).
+  4. *(For upgrades across releases: if a future update uses a different signing key, uninstall the previous version once before installing the new APK.)*
+
 ---
 
 ## Security Policy
