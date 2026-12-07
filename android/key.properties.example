@@ -1,0 +1,6 @@
+# Copy this file to `android/key.properties` (which is gitignored) for release APK/AAB signing.
+# Never commit `android/key.properties` or your `.jks` keystore file to Git!
+storePassword=REPLACE_WITH_STORE_PASSWORD
+keyPassword=REPLACE_WITH_KEY_PASSWORD
+keyAlias=hbkg_release
+storeFile=../hbkg-release-key.jks

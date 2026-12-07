@@ -5,7 +5,8 @@ import 'package:hbkg/core/parsers/bkc_parser.dart';
 
 void main() {
   test('BkcParser parses real physical .total.bkc file from instrument', () async {
-    final file = File('C:\\Users\\Gadash\\Downloads\\2026_09_22_00_28_46.total.bkc');
+    final userProfile = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '';
+    final file = File('$userProfile${Platform.pathSeparator}Downloads${Platform.pathSeparator}2026_09_22_00_28_46.total.bkc');
     if (!file.existsSync()) {
       // If run in CI or different path, pass gracefully
       return;

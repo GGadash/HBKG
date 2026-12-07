@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../misc/HBKG.png" alt="HBKG Logo" width="480" />
+  <img src="../assets/images/hbkg_logo.png" alt="HBKG Logo" width="480" />
 </p>
 
 # HBKG Studio - Comprehensive Operator & Developer Wiki
@@ -377,10 +377,10 @@ In-depth requirements and formal engineering specifications:
 
 - [HBKG_Master_Requirements_Development_Specification_AG_v1.5.md](research/HBKG_Master_Requirements_Development_Specification_AG_v1.5.md): **Master Requirements Specification (107 KB)**: The comprehensive baseline specification detailing all 20+ functional modules, acoustic formulas, and REST/WebSocket endpoints.
 - [01_ANDROID_MOBILE_REQUIREMENTS_AND_ARCHITECTURE.md](mobile_android/01_ANDROID_MOBILE_REQUIREMENTS_AND_ARCHITECTURE.md): **Mobile Requirements & Constraints**: Ergonomic thumb-zone optimization, portrait/landscape handling, background measurement services, and Android storage permissions.
-- [SLM_Tonal_Detection_v1_1.md](../misc/SLM_Tonal_Detection_v1_1.md): **Tonal Detection Specification (81 KB)**: ISO 1996-2 / DIN 45681 acoustic standard specification for tone identification, critical band calculation, masking noise levels, and $K_T$ penalty scoring.
-- [HBK_2255_Screen_On_Off_WebXI_Specification_v1_1.md](../misc/HBK_2255_Screen_On_Off_WebXI_Specification_v1_1.md): **Hardware Display Power Specification (48 KB)**: Protocol documentation for controlling the physical instrument LCD backlight and power state via Web-XI commands.
-- [HBK_2255_GPS_WebXI_Integration.md](../misc/HBK_2255_GPS_WebXI_Integration.md): **Hardware GPS & Clock Integration**: Technical guide for reading hardware Sequences 141/142, injecting A-GPS coordinates, and synchronizing instrument time.
-- [SLM_WEBXI_PARAMETERS_FILES_AND_SAFE_CONTROLS_QUICK_GUIDE.md](../misc/SLM_WEBXI_PARAMETERS_FILES_AND_SAFE_CONTROLS_QUICK_GUIDE.md): **Web-XI Quick Reference**: Summary guide of available hardware endpoints, parameter mapping, and safe operation limits.
+- [SLM_Tonal_Detection_v1_1.md](specs/SLM_Tonal_Detection_v1_1.md): **Tonal Detection Specification (81 KB)**: ISO 1996-2 / DIN 45681 acoustic standard specification for tone identification, critical band calculation, masking noise levels, and $K_T$ penalty scoring.
+- [HBK_2255_Screen_On_Off_WebXI_Specification_v1_1.md](specs/HBK_2255_Screen_On_Off_WebXI_Specification_v1_1.md): **Hardware Display Power Specification (48 KB)**: Protocol documentation for controlling the physical instrument LCD backlight and power state via Web-XI commands.
+- [HBK_2255_GPS_WebXI_Integration.md](specs/HBK_2255_GPS_WebXI_Integration.md): **Hardware GPS & Clock Integration**: Technical guide for reading hardware Sequences 141/142, injecting A-GPS coordinates, and synchronizing instrument time.
+- [SLM_WEBXI_PARAMETERS_FILES_AND_SAFE_CONTROLS_QUICK_GUIDE.md](specs/SLM_WEBXI_PARAMETERS_FILES_AND_SAFE_CONTROLS_QUICK_GUIDE.md): **Web-XI Quick Reference**: Summary guide of available hardware endpoints, parameter mapping, and safe operation limits.
 
 ### 8.3 System Architecture, Wireframes & Screen Blueprints
 Structural blueprints and interface layouts:
@@ -423,7 +423,16 @@ Visual previews, UI captures, and presentation graphics:
   - `12_data_table_screen.png`: Continuous data table with ISO 1996 event marker highlights.
   - `15_export_center_screen.png`: Multi-format export center supporting PDF, Word, Excel, CSV, JSON, and HTML.
   - `17_connection_hardware_screen.png`: Hardware discovery and connection management interface.
-- **[Mobile Parameter Hierarchy Presentation](../misc/Noise-Param-Mobile.pptx)**: Visual PowerPoint presentation specifying mobile dashboard parameter cards, hierarchy, and ordering.
-- **[Enviro Noise Partner iOS Reference Gallery](../misc/enp_iOS_scr/)**: 9 reference captures of the benchmark iOS application (`Scr_1_ENP_View-1_SLM.jpeg` to `Scr_9_ENP_View-9_Checklist.jpeg`).
 - **[Branding Assets & Application Icons](../assets/icons/)**: High-resolution branding artwork, adaptive Android launcher icons, and Windows application icons.
+- **[Demo Studio Audio Library & Licenses](../audio/LICENSE.md)**: Open-source Creative Commons environmental, industrial, and tonal audio files.
+
+---
+
+## 9. Copyright, Licensing, Disclaimer & Support
+
+- **Copyright**: © 2026 **Gadash (Akila DJ)**. Open-source under the **MIT License** ([`LICENSE`](../LICENSE)).
+- **Third-Party Notices**: See [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) and [`audio/LICENSE.md`](../audio/LICENSE.md).
+- **Legal & Safety Disclaimer**: Independent third-party software — not affiliated with or certified by Hottinger Brüel & Kjær A/S (HBK). Always cross-check measurements directly on the physical SLM ([`DISCLAIMER.md`](../DISCLAIMER.md)).
+- **Related Projects**: Explore [`GGadash/BnKG`](https://github.com/GGadash/BnKG), [`GGadash/GDTT`](https://github.com/GGadash/GDTT), and more at **[github.com/GGadash](https://github.com/GGadash/)**.
+- **Support Development**: [Sponsor Project HBKG on Ko-Fi ☕](https://ko-fi.com/s/06caf1c2f0) · [Creator Ko-Fi Page](https://ko-fi.com/gadash).
 

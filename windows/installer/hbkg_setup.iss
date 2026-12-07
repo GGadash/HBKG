@@ -7,7 +7,7 @@
 #define MyAppName "HBKG Sound Level Meter Studio"
 #define MyAppVersion "2.0.0"
 #define MyAppPublisher "Gadash (Akila DJ)"
-#define MyAppURL "https://github.com/GGadash/"
+#define MyAppURL "https://github.com/GGadash/HBKG"
 #define MyAppExeName "hbkg.exe"
 #define MyAppAssocName "HBKG Project File"
 #define MyAppAssocExt ".hbkg"

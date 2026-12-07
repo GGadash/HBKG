@@ -6,11 +6,15 @@
 
 [![Version](https://img.shields.io/badge/Version-2.0.0-blue.svg)](https://github.com/GGadash/HBKG/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Android-green.svg)](https://flutter.dev)
+[![Wiki](https://img.shields.io/badge/Docs-GitHub%20Wiki-0ea5e9.svg)](https://github.com/GGadash/HBKG/wiki)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Standards](https://img.shields.io/badge/Standards-IEC%2061672%20%7C%20ISO%201996-purple.svg)](docs/WIKI.md)
+[![Standards](https://img.shields.io/badge/Standards-IEC%2061672%20%7C%20ISO%201996-purple.svg)](https://github.com/GGadash/HBKG/wiki/Acoustic-Metrology-and-Parameters)
 [![Tests](https://img.shields.io/badge/Tests-282%20Cases-brightgreen.svg)](test/)
+[![Ko-Fi](https://img.shields.io/badge/Support-Ko--Fi%20☕-FF5E5B.svg)](https://ko-fi.com/s/06caf1c2f0)
 
-**HBKG Studio** is a cross-platform desktop and mobile remote workstation engineered for the open Web-XI interface of **HBK 2255** and **B&K 2245** Class-1 Sound Level Meters. Developed by **Gadash (Akila DJ)**, HBKG empowers acousticians, environmental noise consultants, and test engineers with real-time telemetry streaming, remote display mirroring, high-efficiency screen video recording, multi-weighting 1/3-octave frequency analysis, and ISO 1996 event tagging.
+**HBKG Studio** is a cross-platform desktop and mobile remote workstation engineered for the open Web-XI interface of **HBK 2255** and **B&K 2245** Class-1 Sound Level Meters. Developed by **Gadash (Akila DJ)**, HBKG empowers acousticians, environmental noise consultants, and test engineers with real-time telemetry streaming, remote display mirroring, high-efficiency screen video recording, multi-weighting 1/3-octave frequency analysis, Time History logging, multimedia field annotations, and ISO 1996 event tagging.
+
+> **[Explore the GitHub Wiki](https://github.com/GGadash/HBKG/wiki)** · **[Download Releases](https://github.com/GGadash/HBKG/releases)** · **[Changelog](CHANGELOG.md)** · **[Disclaimer](DISCLAIMER.md)** · **[Buy Gadash a Coffee ☕](https://ko-fi.com/gadash)**
 
 ---
 
@@ -327,18 +331,40 @@ For the full legal statement, see [DISCLAIMER.md](DISCLAIMER.md).
 
 ---
 
-## License & Attributions
+## Copyright, License & Credits
 
-HBKG Studio is released under the **MIT License**. See [LICENSE](LICENSE) for details.
-
-Third-party dependencies, Flutter packages, FFmpeg, and international standards are attributed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+* **Copyright & Authorship**: Copyright © 2026 **Gadash (Akila DJ)**. Released under the **MIT License** — see [LICENSE](LICENSE).
+* **Open Source Stack**: Built with [Flutter](https://flutter.dev) & [Dart](https://dart.dev) (BSD 3-Clause), alongside `provider`, `fl_chart`, `sqflite_common_ffi`, `pdf`, `excel`, `csv`, `archive`, `audioplayers`, `record`, and `flutter_blue_plus`. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for complete notices.
+* **Media Pipeline**: External command-line integration with **FFmpeg** (`x264`, `AAC`, `Opus`, `FLAC`) for SLM screen capture and Opus-to-WAV audio playback caching.
+* **Demo Audio Assets**: Sample environmental, industrial, and musical audio loops in [`audio/`](audio/) are generously provided under **CC0 1.0** and **CC-BY 3.0 / 4.0** licenses by Freesound.org creators (`capaholiczsfx`, `dragon-studio`, `soul_serenity_sounds`, `idoberg`, and `freesound_community`). Full credits in [`audio/LICENSE.md`](audio/LICENSE.md).
+* **Standards Referenced**: **IEC 61672-1:2013**, **IEC 61260-1:2014**, **IEC 60942**, **ISO 1996-1 / ISO 1996-2**, and **DIN 45681**.
 
 ---
 
-## Author & Support
+## Related Projects by Gadash (`GGadash`)
 
-- **Author**: Gadash (Akila DJ)
-- **GitHub**: [github.com/GGadash](https://github.com/GGadash/)
-- **Support & Sponsorship**:
-  - [Ko-Fi Creator Page](https://ko-fi.com/gadash)
-  - [Project HBKG Support](https://ko-fi.com/s/06caf1c2f0)
+Explore companion acoustic, environmental telemetry, and data-engineering tools on GitHub:
+
+| Repository | Focus & Purpose |
+| :--- | :--- |
+| **[`GGadash/HBKG`](https://github.com/GGadash/HBKG)** | Cross-platform Windows & Android Sound Level Meter Remote Studio *(this project)* — [GitHub Wiki](https://github.com/GGadash/HBKG/wiki) |
+| **[`GGadash/BnKG`](https://github.com/GGadash/BnKG)** | **B&KG**: Early Windows SLM remote desktop studio prototype for HBK 2255 / B&K 2245 via Web-XI |
+| **[`GGadash/GDTT`](https://github.com/GGadash/GDTT)** | **Data Transform Tool**: Offline-first desktop utility for verifiable environmental time-series transformation & aggregation |
+| **[`GGadash/AirGradient-Test-API-App`](https://github.com/GGadash/AirGradient-Test-API-App)** | Air-quality telemetry explorer for AirGradient APIs with live dashboards & parameter lists |
+| **[`GGadash/OpenAQ`](https://github.com/GGadash/OpenAQ)** & **[`GGadash/Air`](https://github.com/GGadash/Air)** | Open environmental air-quality data tooling & utilities |
+
+> Visit the full developer profile at **[github.com/GGadash](https://github.com/GGadash/)** for updates, issue discussions, and future releases.
+
+---
+
+## Support the Project — Keep the Decibel Meters Running ☕
+
+HBKG Studio is built and maintained independently as free, open-source engineering software—with **zero telemetry, zero ads, and zero paywalls**.
+
+If HBKG saves you time on environmental noise surveys, laboratory monitoring, or acoustic post-processing, consider fueling late-night Web-XI reverse-engineering and field testing with a coffee:
+
+| Support Option | Link | Purpose |
+| :--- | :--- | :--- |
+| ☕ **Sponsor Project HBKG Directly** | **[ko-fi.com/s/06caf1c2f0](https://ko-fi.com/s/06caf1c2f0)** | Supports HBK 2255/2245 compatibility work, Android/Windows builds & acoustic feature milestones |
+| 💛 **Gadash (Akila DJ) Creator Page** | **[ko-fi.com/gadash](https://ko-fi.com/gadash)** | General open-source environmental & acoustic software sponsorship |
+| ⭐ **Star & Share Feedback** | **[GitHub Issues & Wiki](https://github.com/GGadash/HBKG/issues)** | Star the repository, test builds on your instrument, and report edge cases |

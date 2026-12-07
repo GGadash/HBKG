@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: HBKG Documentation & Wiki
+    url: https://github.com/GGadash/HBKG/wiki
+    about: Operator guide, acoustic metrology reference, and troubleshooting
+  - name: Support Development on Ko-Fi
+    url: https://ko-fi.com/s/06caf1c2f0
+    about: Support independent open-source acoustic tooling by Gadash (Akila DJ)

@@ -40,6 +40,9 @@ android/app/build/
 *.aab
 *.jks
 *.keystore
+*.p12
+android/key.properties
+key.properties
 
 # Local session databases and exports
 *.sqlite
