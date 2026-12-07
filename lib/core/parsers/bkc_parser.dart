@@ -151,6 +151,9 @@ class BkcParser {
     double? lcpeak;
     double lafmax = 0.0;
     double lafmin = 0.0;
+    double? latitude;
+    double? longitude;
+    double? altitude;
     List<double> spectrum = List.generate(36, (i) => 0.0);
     List<double>? spectrumLceq;
     List<double>? spectrumLaeq;
@@ -206,7 +209,7 @@ class BkcParser {
               for (int b = 0; b < bandCount; b++) {
                 final raw = p2Data.getInt16(p2Cursor + (b * 2), Endian.little);
                 if (raw != -32768) {
-                  spectrum[b] = (raw / 100.0).clamp(0.0, 140.0);
+                  spectrum[b] = (raw / 100.0).clamp(-40.0, 140.0);
                 }
               }
             } else if (desc.id == cpbLceqSeqId && desc.elementSize == 2) {
@@ -214,35 +217,50 @@ class BkcParser {
               final bandCount = min(36, desc.count);
               for (int b = 0; b < bandCount; b++) {
                 final raw = p2Data.getInt16(p2Cursor + (b * 2), Endian.little);
-                if (raw != -32768) spectrumLceq[b] = (raw / 100.0).clamp(0.0, 140.0);
+                if (raw != -32768) spectrumLceq[b] = (raw / 100.0).clamp(-40.0, 140.0);
               }
             } else if (desc.id == cpbLaeqSeqId && desc.elementSize == 2) {
               spectrumLaeq = List.generate(36, (i) => 0.0);
               final bandCount = min(36, desc.count);
               for (int b = 0; b < bandCount; b++) {
                 final raw = p2Data.getInt16(p2Cursor + (b * 2), Endian.little);
-                if (raw != -32768) spectrumLaeq[b] = (raw / 100.0).clamp(0.0, 140.0);
+                if (raw != -32768) spectrumLaeq[b] = (raw / 100.0).clamp(-40.0, 140.0);
               }
             } else if (desc.id == cpbL10SeqId && desc.elementSize == 2) {
               spectrumL10 = List.generate(36, (i) => 0.0);
               final bandCount = min(36, desc.count);
               for (int b = 0; b < bandCount; b++) {
                 final raw = p2Data.getInt16(p2Cursor + (b * 2), Endian.little);
-                if (raw != -32768) spectrumL10[b] = (raw / 100.0).clamp(0.0, 140.0);
+                if (raw != -32768) spectrumL10[b] = (raw / 100.0).clamp(-40.0, 140.0);
               }
             } else if (desc.id == cpbL50SeqId && desc.elementSize == 2) {
               spectrumL50 = List.generate(36, (i) => 0.0);
               final bandCount = min(36, desc.count);
               for (int b = 0; b < bandCount; b++) {
                 final raw = p2Data.getInt16(p2Cursor + (b * 2), Endian.little);
-                if (raw != -32768) spectrumL50[b] = (raw / 100.0).clamp(0.0, 140.0);
+                if (raw != -32768) spectrumL50[b] = (raw / 100.0).clamp(-40.0, 140.0);
               }
             } else if (desc.id == cpbL90SeqId && desc.elementSize == 2) {
               spectrumL90 = List.generate(36, (i) => 0.0);
               final bandCount = min(36, desc.count);
               for (int b = 0; b < bandCount; b++) {
                 final raw = p2Data.getInt16(p2Cursor + (b * 2), Endian.little);
-                if (raw != -32768) spectrumL90[b] = (raw / 100.0).clamp(0.0, 140.0);
+                if (raw != -32768) spectrumL90[b] = (raw / 100.0).clamp(-40.0, 140.0);
+              }
+            } else if (desc.id == 141 && desc.elementSize == 8) {
+              final raw = p2Data.getFloat64(p2Cursor, Endian.little);
+              if (raw != -1.7976931348623157e+308 && !raw.isNaN && raw.abs() <= 90.0) {
+                latitude = raw;
+              }
+            } else if (desc.id == 142 && desc.elementSize == 8) {
+              final raw = p2Data.getFloat64(p2Cursor, Endian.little);
+              if (raw != -1.7976931348623157e+308 && !raw.isNaN && raw.abs() <= 180.0) {
+                longitude = raw;
+              }
+            } else if (desc.id == 168 && desc.elementSize == 8) {
+              final raw = p2Data.getFloat64(p2Cursor, Endian.little);
+              if (raw != -1.7976931348623157e+308 && !raw.isNaN) {
+                altitude = raw;
               }
             }
 
@@ -291,6 +309,9 @@ class BkcParser {
       isAWeightingSynthesized: false,
       isFromLiveInstrument: false,
       rawBytes: bytes,
+      latitude: latitude,
+      longitude: longitude,
+      altitude: altitude,
     );
   }
 

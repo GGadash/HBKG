@@ -118,7 +118,7 @@ void main() {
 
       AndroidPlatformService.setMockEnvironment(isAndroid: true, sdkInt: 34);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 10));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 11));
       await tester.pumpAndSettle();
 
       expect(find.byType(SettingsScreen), findsOneWidget);
@@ -149,7 +149,7 @@ void main() {
 
       AndroidPlatformService.setMockEnvironment(isAndroid: true, sdkInt: 34);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 10));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 11));
       await tester.pumpAndSettle();
 
       // Scroll to Permissions Hub button

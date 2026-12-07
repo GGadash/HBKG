@@ -8,6 +8,9 @@ import '../../../core/app_state.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/models/acoustic_data.dart';
 import '../../../core/models/saved_octave_measurement.dart';
+import '../../../core/models/slm_state.dart';
+import '../../../core/models/tonal_detection_models.dart';
+import '../../../core/services/tonal_detection_engine.dart';
 import '../../../core/utils/file_naming.dart';
 import '../../../core/utils/storage_service.dart';
 import '../../../theme/hbkg_style.dart';
@@ -61,6 +64,10 @@ class OctaveAnalysisReportWidget extends StatefulWidget {
 
   static void Function(BuildContext)? openColorDialogCallback;
   static void Function(BuildContext, AppState)? openSlmPickerCallback;
+
+  static void showTonalCustomRulesDialog(BuildContext context, AppState appState) {
+    _OctaveAnalysisReportWidgetState.displayCustomRulesDialog(context, appState);
+  }
 
   const OctaveAnalysisReportWidget({
     super.key,
@@ -155,15 +162,16 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
   SavedOctaveMeasurement? _loadedSavedMeasurement;
   SavedOctaveMeasurement? _lastObservedAppStateMeas;
 
-  // Range extend toggle: false = 10-90 dB, true = 0-140 dB
+  // Range extend toggle: false = 10-90 dB, true = -40 to 140 dB
   late bool _extendRange;
 
   // ---------------------------------------------------------------------------
-  // REQUIREMENT 5: Frequency Weighting Independent Setting (Z, C, A checkboxes, Z default)
+  // REQUIREMENT 5: Frequency Weighting Independent Setting (Z, C, A checkboxes, Z, C, A default selected)
   // ---------------------------------------------------------------------------
-  bool _weightZ = true; // Z default
-  bool _weightC = false;
-  bool _weightA = false;
+  bool _weightZ = true;
+  bool _weightC = true;
+  bool _weightA = true;
+  bool _initializedWeights = false;
 
   // ---------------------------------------------------------------------------
   // REQUIREMENT 6: Time Selection (Fast, Slow, Impulse, Fast default)
@@ -199,6 +207,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
   // ---------------------------------------------------------------------------
   OctaveBarStyle _barStyle = OctaveBarStyle.overlapping;
   OctaveChartPresentation _presentation = OctaveChartPresentation.coloredBars;
+  OctavePlotMode? _lastObservedMode;
   String? _hoveredSubBand; // Tracks specific sub-band clicked in Group mode ('Z', 'C', 'A')
 
   // ---------------------------------------------------------------------------
@@ -206,10 +215,10 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
   // ---------------------------------------------------------------------------
   OctaveColorMode _colorMode = OctaveColorMode.colorful;
 
-  // Default vivid colors (A = Royal Blue, C = Emerald Green, Z = Crimson Red, Cap = Light Slate)
-  Color _colorA = const Color(0xFF2563EB); // Royal Blue
+  // Default vivid colors (Z = Vivid Blue, C = Emerald Green, A = Crimson Red, Cap = Light Slate)
+  Color _colorZ = const Color(0xFF2563EB); // Vivid Blue
   Color _colorC = const Color(0xFF16A34A); // Emerald Green
-  Color _colorZ = const Color(0xFFDC2626); // Crimson Red
+  Color _colorA = const Color(0xFFDC2626); // Crimson Red
   Color _colorCap = const Color(0xFFCBD5E1); // Light Slate
   Color _colorL10 = const Color(0xFFF59E0B); // Vivid Amber
   Color _colorL50 = const Color(0xFFA855F7); // Vivid Purple
@@ -224,6 +233,18 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
     _extendRange = widget.extendRangeNotifier?.value ?? false;
     widget.plotModeNotifier?.addListener(_onPlotModeNotifierChanged);
     widget.extendRangeNotifier?.addListener(_onExtendRangeNotifierChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initializedWeights) {
+      final appState = Provider.of<AppState>(context, listen: false);
+      _weightZ = appState.defaultWeightZ;
+      _weightC = appState.defaultWeightC;
+      _weightA = appState.defaultWeightA;
+      _initializedWeights = true;
+    }
   }
 
   void _onPlotModeNotifierChanged() {
@@ -304,9 +325,9 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
   Color _resolveColor(String key) {
     if (_colorMode == OctaveColorMode.colorful) {
       switch (key) {
-        case 'A': return _colorA;
-        case 'C': return _colorC;
         case 'Z': return _colorZ;
+        case 'C': return _colorC;
+        case 'A': return _colorA;
         case 'Cap': return _colorCap;
         case 'L10': return _colorL10;
         case 'L50': return _colorL50;
@@ -315,7 +336,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
       }
     } else {
       // Gradient mode: monochromatic luminosity variations of primary hue
-      final base = HSLColor.fromColor(_colorA);
+      final base = HSLColor.fromColor(_colorZ);
       switch (key) {
         case 'Z': return base.withLightness(0.28).toColor(); // Deepest shade
         case 'C': return base.withLightness(0.50).toColor(); // Medium shade
@@ -540,6 +561,31 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
             ? OctavePlotMode.savedTriple
             : (isMeasuringOrPaused ? OctavePlotMode.measuringDual : OctavePlotMode.liveSingle));
 
+    // Handle transition between Live/Measuring and Saved mode:
+    // In Saved mode, default no cap is checked/ticked, and default tone detection spectrum is LZeq (Total)
+    if (activeMode != _lastObservedMode) {
+      if (activeMode == OctavePlotMode.savedTriple) {
+        _liveCapLZF = false;
+        _liveCapLCF = false;
+        _liveCapLAF = false;
+        _liveCapLZeq = false;
+        _liveCapLCeq = false;
+        _liveCapLAeq = false;
+        if (appState.tonalSpectrumSource == 'LZeq (1s)') {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) appState.setTonalSpectrumSource('LZeq (Total)');
+          });
+        }
+      } else if (_lastObservedMode == OctavePlotMode.savedTriple) {
+        if (appState.tonalSpectrumSource == 'LZeq (Total)') {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) appState.setTonalSpectrumSource('LZeq (1s)');
+          });
+        }
+      }
+      _lastObservedMode = activeMode;
+    }
+
     // Determine frequencies based on selected mode
     List<String> frequencies;
     switch (widget.frequencyMode) {
@@ -559,12 +605,12 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
       if (rawList.isEmpty) return 0.0;
       if (rawList.length == frequencies.length && fallbackIdx >= 0 && fallbackIdx < rawList.length) {
         final val = rawList[fallbackIdx];
-        if (val > 0 && val != -32768) return val;
+        if (val > -100 && val != -32768) return val;
       }
       final slmIdx = AcousticData.extendedFrequencies.indexOf(freq);
       if (slmIdx >= 0 && slmIdx < rawList.length) {
         final val = rawList[slmIdx];
-        if (val > 0 && val != -32768) return val;
+        if (val > -100 && val != -32768) return val;
       }
       return 0.0;
     }
@@ -578,25 +624,25 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
     });
     final List<double> liveLcf = List.generate(frequencies.length, (idx) {
       final direct = getMappedLevel(widget.data.spectrum13OctaveLcf, frequencies[idx], idx);
-      if (direct > 0) return direct;
+      if (direct > -100 && direct != 0 && direct != -32768) return direct;
       final z = liveLzf[idx];
-      return z > 0 ? (z + (OctaveAnalysisReportWidget.iecCWeighting[frequencies[idx]] ?? 0.0)).clamp(0.0, 140.0) : 0.0;
+      return (z > -100 && z != 0 && z != -32768) ? (z + (OctaveAnalysisReportWidget.iecCWeighting[frequencies[idx]] ?? 0.0)).clamp(-40.0, 140.0) : 0.0;
     });
     final List<double> liveLaf = List.generate(frequencies.length, (idx) {
       final direct = getMappedLevel(widget.data.spectrum13OctaveLaf, frequencies[idx], idx);
-      if (direct > 0) return direct;
+      if (direct > -100 && direct != 0 && direct != -32768) return direct;
       final z = liveLzf[idx];
-      return z > 0 ? (z + (OctaveAnalysisReportWidget.iecAWeighting[frequencies[idx]] ?? 0.0)).clamp(0.0, 140.0) : 0.0;
+      return (z > -100 && z != 0 && z != -32768) ? (z + (OctaveAnalysisReportWidget.iecAWeighting[frequencies[idx]] ?? 0.0)).clamp(-40.0, 140.0) : 0.0;
     });
 
     // 2. Live Slow (S) & Impulse (I)
-    final List<double> liveLzs = List.generate(frequencies.length, (idx) => (liveLzf[idx] > 0 ? liveLzf[idx] - 0.3 : 0.0));
-    final List<double> liveLcs = List.generate(frequencies.length, (idx) => (liveLcf[idx] > 0 ? liveLcf[idx] - 0.3 : 0.0));
-    final List<double> liveLas = List.generate(frequencies.length, (idx) => (liveLaf[idx] > 0 ? liveLaf[idx] - 0.3 : 0.0));
+    final List<double> liveLzs = List.generate(frequencies.length, (idx) => (liveLzf[idx] > -100 && liveLzf[idx] != 0 ? (liveLzf[idx] - 0.3).clamp(-40.0, 140.0) : 0.0));
+    final List<double> liveLcs = List.generate(frequencies.length, (idx) => (liveLcf[idx] > -100 && liveLcf[idx] != 0 ? (liveLcf[idx] - 0.3).clamp(-40.0, 140.0) : 0.0));
+    final List<double> liveLas = List.generate(frequencies.length, (idx) => (liveLaf[idx] > -100 && liveLaf[idx] != 0 ? (liveLaf[idx] - 0.3).clamp(-40.0, 140.0) : 0.0));
 
-    final List<double> liveLzi = List.generate(frequencies.length, (idx) => (liveLzf[idx] > 0 ? liveLzf[idx] + 1.8 : 0.0));
-    final List<double> liveLci = List.generate(frequencies.length, (idx) => (liveLcf[idx] > 0 ? liveLcf[idx] + 1.8 : 0.0));
-    final List<double> liveLai = List.generate(frequencies.length, (idx) => (liveLaf[idx] > 0 ? liveLaf[idx] + 1.8 : 0.0));
+    final List<double> liveLzi = List.generate(frequencies.length, (idx) => (liveLzf[idx] > -100 && liveLzf[idx] != 0 ? (liveLzf[idx] + 1.8).clamp(-40.0, 140.0) : 0.0));
+    final List<double> liveLci = List.generate(frequencies.length, (idx) => (liveLcf[idx] > -100 && liveLcf[idx] != 0 ? (liveLcf[idx] + 1.8).clamp(-40.0, 140.0) : 0.0));
+    final List<double> liveLai = List.generate(frequencies.length, (idx) => (liveLaf[idx] > -100 && liveLaf[idx] != 0 ? (liveLaf[idx] + 1.8).clamp(-40.0, 140.0) : 0.0));
 
     // 3. Short-Term Leq (t=250ms interval)
     final List<double> shortLeqZ = liveLzf;
@@ -611,26 +657,26 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
     final List<double> cumulLeqC = List.generate(frequencies.length, (idx) {
       if (loadedMeas != null) {
         final direct = getMappedLevel(loadedMeas.spectrumLceq ?? const [], frequencies[idx], idx);
-        if (direct > 0) return direct;
+        if (direct > -100 && direct != 0 && direct != -32768) return direct;
         final z = cumulLeqZ[idx];
-        return z > 0 ? (z + (OctaveAnalysisReportWidget.iecCWeighting[frequencies[idx]] ?? 0.0)).clamp(0.0, 140.0) : 0.0;
+        return (z > -100 && z != 0 && z != -32768) ? (z + (OctaveAnalysisReportWidget.iecCWeighting[frequencies[idx]] ?? 0.0)).clamp(-40.0, 140.0) : 0.0;
       }
       final direct = getMappedLevel(widget.data.spectrum13OctaveLceqCumulative, frequencies[idx], idx);
-      if (direct > 0) return direct;
+      if (direct > -100 && direct != 0 && direct != -32768) return direct;
       final z = cumulLeqZ[idx];
-      return z > 0 ? (z + (OctaveAnalysisReportWidget.iecCWeighting[frequencies[idx]] ?? 0.0)).clamp(0.0, 140.0) : 0.0;
+      return (z > -100 && z != 0 && z != -32768) ? (z + (OctaveAnalysisReportWidget.iecCWeighting[frequencies[idx]] ?? 0.0)).clamp(-40.0, 140.0) : 0.0;
     });
     final List<double> cumulLeqA = List.generate(frequencies.length, (idx) {
       if (loadedMeas != null) {
         final direct = getMappedLevel(loadedMeas.spectrumLaeq ?? const [], frequencies[idx], idx);
-        if (direct > 0) return direct;
+        if (direct > -100 && direct != 0 && direct != -32768) return direct;
         final z = cumulLeqZ[idx];
-        return z > 0 ? (z + (OctaveAnalysisReportWidget.iecAWeighting[frequencies[idx]] ?? 0.0)).clamp(0.0, 140.0) : 0.0;
+        return (z > -100 && z != 0 && z != -32768) ? (z + (OctaveAnalysisReportWidget.iecAWeighting[frequencies[idx]] ?? 0.0)).clamp(-40.0, 140.0) : 0.0;
       }
       final direct = getMappedLevel(widget.data.spectrum13OctaveLaeqCumulative, frequencies[idx], idx);
-      if (direct > 0) return direct;
+      if (direct > -100 && direct != 0 && direct != -32768) return direct;
       final z = cumulLeqZ[idx];
-      return z > 0 ? (z + (OctaveAnalysisReportWidget.iecAWeighting[frequencies[idx]] ?? 0.0)).clamp(0.0, 140.0) : 0.0;
+      return (z > -100 && z != 0 && z != -32768) ? (z + (OctaveAnalysisReportWidget.iecAWeighting[frequencies[idx]] ?? 0.0)).clamp(-40.0, 140.0) : 0.0;
     });
 
     // 5. Percentiles (L10, L50, L90) faithfully derived from logged/stored arrays without arbitrary offsets
@@ -645,7 +691,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
           ? widget.data.spectrum13OctaveL10
           : const <double>[];
       final direct = getMappedLevel(directList, frequencies[idx], idx);
-      return direct > 0 ? direct : 0.0;
+      return (direct > -100 && direct != -32768) ? direct : 0.0;
     });
     final List<double> spectrumL50 = List.generate(frequencies.length, (idx) {
       if (loadedMeas != null) {
@@ -658,7 +704,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
           ? widget.data.spectrum13OctaveL50
           : const <double>[];
       final direct = getMappedLevel(directList, frequencies[idx], idx);
-      return direct > 0 ? direct : 0.0;
+      return (direct > -100 && direct != -32768) ? direct : 0.0;
     });
     final List<double> spectrumL90 = List.generate(frequencies.length, (idx) {
       if (loadedMeas != null) {
@@ -671,7 +717,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
           ? widget.data.spectrum13OctaveL90
           : const <double>[];
       final direct = getMappedLevel(directList, frequencies[idx], idx);
-      return direct > 0 ? direct : 0.0;
+      return (direct > -100 && direct != -32768) ? direct : 0.0;
     });
 
     // Broadband totals
@@ -694,20 +740,32 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
     final String displayFile;
 
     if (activeMode == OctavePlotMode.liveSingle) {
-      displayProject = appState.isConnected
-          ? (appState.deviceInfo.model.isNotEmpty ? appState.deviceInfo.model : 'HBK 2255')
-          : 'HBK 2255';
-      displayFile = 'Live Hardware Telemetry';
+      displayProject = appState.activeMeasurementDisplayName.isNotEmpty
+          ? appState.activeMeasurementDisplayName
+          : (appState.isConnected
+              ? (appState.deviceInfo.model.isNotEmpty ? appState.deviceInfo.model : 'HBK 2255')
+              : 'HBK 2255');
+      displayFile = appState.activeMeasurementFileName.isNotEmpty && !appState.activeMeasurementFileName.startsWith('---')
+          ? appState.activeMeasurementFileName
+          : 'Live Hardware Telemetry';
     } else if (activeMode == OctavePlotMode.savedTriple) {
       displayProject = loadedMeas != null
           ? loadedMeas.projectName
-          : (appState.metadata.project.isNotEmpty ? appState.metadata.project : 'HBKG Acoustic Project');
-      displayFile = loadedMeas != null ? loadedMeas.fileName : 'Saved Measurement';
+          : (appState.activeMeasurementDisplayName.isNotEmpty
+              ? appState.activeMeasurementDisplayName
+              : (appState.metadata.project.isNotEmpty ? appState.metadata.project : 'HBKG Acoustic Project'));
+      displayFile = loadedMeas != null
+          ? loadedMeas.fileName
+          : (appState.activeMeasurementFileName.isNotEmpty ? appState.activeMeasurementFileName : 'Saved Measurement');
     } else {
-      displayProject = appState.metadata.project.isNotEmpty && appState.metadata.project != 'HBKG Acoustic Project'
-          ? appState.metadata.project
-          : 'HBKG Survey Studio';
-      displayFile = 'Run - ${DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now())}';
+      displayProject = appState.activeMeasurementDisplayName.isNotEmpty
+          ? '${appState.activeMeasurementDisplayName} • ${appState.metadata.project.isNotEmpty && appState.metadata.project != "HBKG Acoustic Project" ? appState.metadata.project : "Measuring"}'
+          : (appState.metadata.project.isNotEmpty && appState.metadata.project != 'HBKG Acoustic Project'
+              ? appState.metadata.project
+              : 'HBKG Survey Studio');
+      displayFile = appState.activeMeasurementFileName.isNotEmpty && !appState.activeMeasurementFileName.startsWith('---')
+          ? appState.activeMeasurementFileName
+          : 'Run - ${DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now())}';
     }
 
     final (nrValue, nrDecisiveBand) = _calculateNoiseRating(
@@ -804,6 +862,26 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
             activeMode: activeMode,
           ),
 
+          if (appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection) ...[
+            const SizedBox(height: 14),
+            _buildTonalDetectionDetailsCard(
+              context: context,
+              tonalResult: TonalDetectionEngine.analyze(
+                frequencyLabels: frequencies,
+                levels: activeMode == OctavePlotMode.liveSingle
+                    ? (_liveBarIsLeq ? shortLeqZ : liveLzf)
+                    : cumulLeqZ,
+                config: appState.tonalConfig,
+                isStale: appState.isConnected && (appState.connectionStatus != ConnectionStatus.connected),
+                isOverload: widget.data.isOverload,
+                userPinnedHz: appState.pinnedTonalBandHz,
+              ),
+              appState: appState,
+              isDark: isDark,
+              accent: accent,
+            ),
+          ],
+
           const SizedBox(height: 14),
 
           // REQUIREMENT 1: Explicit Data Provenance & Weighting Derivation Banner
@@ -824,6 +902,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
     bool isMeasuringOrPaused,
   ) {
     final appState = Provider.of<AppState>(context, listen: false);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Card(
       child: Padding(
@@ -1005,6 +1084,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                         onChanged: (v) {
                           if (v == false && !_weightC && !_weightA) return; // Keep at least one
                           setState(() => _weightZ = v ?? true);
+                          Provider.of<AppState>(context, listen: false).setDefaultFrequencyWeightings(z: _weightZ);
                         },
                       ),
                       const SizedBox(width: 4),
@@ -1015,6 +1095,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                         onChanged: (v) {
                           if (v == false && !_weightZ && !_weightA) return;
                           setState(() => _weightC = v ?? false);
+                          Provider.of<AppState>(context, listen: false).setDefaultFrequencyWeightings(c: _weightC);
                         },
                       ),
                       const SizedBox(width: 4),
@@ -1025,6 +1106,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                         onChanged: (v) {
                           if (v == false && !_weightZ && !_weightC) return;
                           setState(() => _weightA = v ?? false);
+                          Provider.of<AppState>(context, listen: false).setDefaultFrequencyWeightings(a: _weightA);
                         },
                       ),
                     ],
@@ -1114,6 +1196,51 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                       ],
                     ),
                   ],
+
+                  // Frequency Band Selection: Tone Detection | Dominant | Manual
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        'Band Selection: ',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: HbkgColors.adaptiveTextSecondary(context)),
+                      ),
+                      SegmentedButton<FrequencyBandSelectionMode>(
+                        style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                        segments: const [
+                          ButtonSegment(
+                            value: FrequencyBandSelectionMode.toneDetection,
+                            label: Text('Tone Detection', style: TextStyle(fontSize: 11)),
+                          ),
+                          ButtonSegment(
+                            value: FrequencyBandSelectionMode.dominant,
+                            label: Text('Dominant', style: TextStyle(fontSize: 11)),
+                          ),
+                          ButtonSegment(
+                            value: FrequencyBandSelectionMode.manual,
+                            label: Text('Manual', style: TextStyle(fontSize: 11)),
+                          ),
+                        ],
+                        selected: {appState.bandSelectionMode},
+                        onSelectionChanged: (set) {
+                          if (set.isNotEmpty) {
+                            final mode = set.first;
+                            appState.setBandSelectionMode(mode);
+                            if (mode == FrequencyBandSelectionMode.manual || mode == FrequencyBandSelectionMode.toneDetection) {
+                              setState(() {
+                                _hoveredIndex = null;
+                                _hoveredSubBand = null;
+                              });
+                            }
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                  if (appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection)
+                    _buildTonalDetectionSettingsBar(context, appState, isDark),
                 ],
               ),
             ),
@@ -1159,7 +1286,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
     required Color accent,
     required OctavePlotMode activeMode,
   }) {
-    final double minDb = _extendRange ? 0.0 : 10.0;
+    final double minDb = _extendRange ? -40.0 : 10.0;
     final double maxDb = _extendRange ? 140.0 : 90.0;
     final double rangeDb = maxDb - minDb;
 
@@ -1174,17 +1301,135 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
         ? liveLaf
         : (_timeSelection == OctaveTimeSelection.slow ? liveLas : liveLai);
 
-    // Cursor Box Readout
-    final isBroadbandHover = _hoveredIndex == null || _hoveredIndex! < 0;
-    String cursorTitle = 'Total Broadband';
-    if (_hoveredIndex == -1) {
-      cursorTitle = 'Cursor: Total A-Weighted';
-    } else if (_hoveredIndex == -2) {
-      cursorTitle = 'Cursor: Total C-Weighted';
-    } else if (_hoveredIndex == -3) {
-      cursorTitle = 'Cursor: Total Z-Weighted';
-    } else if (_hoveredIndex != null && _hoveredIndex! >= 0 && _hoveredIndex! < frequencies.length) {
-      cursorTitle = 'Cursor (${frequencies[_hoveredIndex!]} Hz)';
+    final appState = context.watch<AppState>();
+    final bandSelectionMode = appState.bandSelectionMode;
+    final isToneMode = bandSelectionMode == FrequencyBandSelectionMode.toneDetection;
+
+    final targetTonalLevels = activeMode == OctavePlotMode.liveSingle
+        ? (_liveBarIsLeq ? shortLeqZ : instZ)
+        : cumulLeqZ;
+    final tonalResult = TonalDetectionEngine.analyze(
+      frequencyLabels: frequencies,
+      levels: targetTonalLevels,
+      config: appState.tonalConfig,
+      isStale: appState.isConnected && (appState.connectionStatus != ConnectionStatus.connected),
+      isOverload: widget.data.isOverload,
+      userPinnedHz: appState.pinnedTonalBandHz,
+    );
+
+    int? tonalPrimaryIndex;
+    if (tonalResult.primaryDetection != null) {
+      final pHz = tonalResult.primaryDetection!.primaryHz;
+      for (int i = 0; i < frequencies.length; i++) {
+        if ((TonalFrequencies.parseLabelToHz(frequencies[i]) ?? -1.0) == pHz) {
+          tonalPrimaryIndex = i;
+          break;
+        }
+      }
+    }
+
+    int? autoHighestBandIndex;
+    if (bandSelectionMode == FrequencyBandSelectionMode.dominant) {
+      final List<double> targetVals;
+      if (_weightZ) {
+        targetVals = activeMode == OctavePlotMode.liveSingle ? (_liveBarIsLeq ? shortLeqZ : instZ) : cumulLeqZ;
+      } else if (_weightC) {
+        targetVals = activeMode == OctavePlotMode.liveSingle ? (_liveBarIsLeq ? shortLeqC : instC) : cumulLeqC;
+      } else if (_weightA) {
+        targetVals = activeMode == OctavePlotMode.liveSingle ? (_liveBarIsLeq ? shortLeqA : instA) : cumulLeqA;
+      } else {
+        targetVals = const [];
+      }
+      if (targetVals.isNotEmpty) {
+        double maxVal = -double.infinity;
+        int maxIdx = -1;
+        for (int i = 0; i < targetVals.length; i++) {
+          if (targetVals[i] > maxVal && targetVals[i] > 0) {
+            maxVal = targetVals[i];
+            maxIdx = i;
+          }
+        }
+        if (maxIdx != -1) autoHighestBandIndex = maxIdx;
+      }
+    }
+
+    // Cursor Box Readout: Manual cursor & Auto Tone / Dominant Peak
+    final effectiveInspectIndex = _hoveredIndex ??
+        (isToneMode
+            ? tonalPrimaryIndex
+            : (bandSelectionMode == FrequencyBandSelectionMode.dominant ? autoHighestBandIndex : null));
+    final isDominantMode = bandSelectionMode == FrequencyBandSelectionMode.dominant;
+
+    final int? primaryToneIdx = tonalPrimaryIndex;
+    final int? autoPeakIdx = autoHighestBandIndex;
+    final int? manualIdx = _hoveredIndex;
+
+    // Is there a distinct manual selection different from the auto-selected band?
+    final bool hasDistinctManualSelection = manualIdx != null &&
+        (isToneMode ? (manualIdx != primaryToneIdx) : (isDominantMode ? (manualIdx != autoPeakIdx) : false));
+
+    // Title for manual cursor inspection
+    String manualTitle = 'Manual Band';
+    if (manualIdx == -10) {
+      manualTitle = 'Manual: Total Broadband';
+    } else if (manualIdx == -1) {
+      manualTitle = 'Manual: Total A-Weighted';
+    } else if (manualIdx == -2) {
+      manualTitle = 'Manual: Total C-Weighted';
+    } else if (manualIdx == -3) {
+      manualTitle = 'Manual: Total Z-Weighted';
+    } else if (manualIdx != null && manualIdx >= 0 && manualIdx < frequencies.length) {
+      manualTitle = 'Manual (${frequencies[manualIdx]} Hz)';
+    }
+
+    // Auto / Primary card title, accent, icon, inspect index, and subtitle
+    String primaryCardTitle;
+    Color primaryCardAccent;
+    IconData primaryCardIcon;
+    int? primaryCardInspectIndex;
+    String? primaryCardSubtitle;
+
+    if (isToneMode) {
+      primaryCardAccent = Colors.purpleAccent;
+      primaryCardIcon = Icons.music_note;
+      if (primaryToneIdx != null && primaryToneIdx < frequencies.length) {
+        primaryCardTitle = 'Tone Detected (${frequencies[primaryToneIdx]} Hz)';
+        primaryCardInspectIndex = primaryToneIdx;
+      } else {
+        primaryCardTitle = 'Tone Detection';
+        primaryCardInspectIndex = hasDistinctManualSelection ? null : manualIdx;
+        if (primaryToneIdx == null) {
+          primaryCardSubtitle = 'No tonal prominence detected';
+        }
+      }
+    } else if (isDominantMode) {
+      primaryCardAccent = const Color(0xFF0284C7);
+      primaryCardIcon = Icons.keyboard_double_arrow_up;
+      if (autoPeakIdx != null && autoPeakIdx < frequencies.length) {
+        primaryCardTitle = 'Highest Peak (${frequencies[autoPeakIdx]} Hz)';
+        primaryCardInspectIndex = autoPeakIdx;
+      } else {
+        primaryCardTitle = 'Auto Dominant Peak';
+        primaryCardInspectIndex = hasDistinctManualSelection ? null : manualIdx;
+      }
+    } else {
+      // Manual Mode or General Cursor
+      primaryCardAccent = const Color(0xFFF59E0B);
+      primaryCardIcon = Icons.ads_click;
+      primaryCardInspectIndex = manualIdx;
+      if (manualIdx == -10) {
+        primaryCardTitle = 'Cursor: Total Broadband';
+      } else if (manualIdx == -1) {
+        primaryCardTitle = 'Cursor: Total A-Weighted';
+      } else if (manualIdx == -2) {
+        primaryCardTitle = 'Cursor: Total C-Weighted';
+      } else if (manualIdx == -3) {
+        primaryCardTitle = 'Cursor: Total Z-Weighted';
+      } else if (manualIdx != null && manualIdx >= 0 && manualIdx < frequencies.length) {
+        primaryCardTitle = 'Cursor (${frequencies[manualIdx]} Hz)';
+      } else {
+        primaryCardTitle = 'Total Broadband';
+      }
     }
 
     // Grid Lines
@@ -1199,6 +1444,8 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
         _buildGridLine('40', isDark),
         _buildGridLine('20', isDark),
         _buildGridLine('0', isDark),
+        _buildGridLine('-20', isDark),
+        _buildGridLine('-40', isDark),
       ];
     } else {
       gridLines = [
@@ -1272,7 +1519,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                               ),
                             ),
                             const SizedBox(width: 4),
-                            const Text('Extended (0–140 dB)', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                            const Text('Extended (-40 to 140 dB)', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                           ],
                         ),
                       ),
@@ -1282,6 +1529,24 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                       tooltip: 'Customize Plot Colors',
                       visualDensity: VisualDensity.compact,
                       onPressed: () => _showColorCustomizationDialog(context),
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        appState.frequencyTonalCardLayout == FrequencyTonalCardLayout.twoColumn
+                            ? Icons.view_column_outlined
+                            : Icons.view_agenda_outlined,
+                        size: 20,
+                      ),
+                      tooltip: appState.frequencyTonalCardLayout == FrequencyTonalCardLayout.twoColumn
+                          ? 'Readout Layout: 2 Columns (Side-by-Side)'
+                          : 'Readout Layout: 2 Rows (Stacked)',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        final next = appState.frequencyTonalCardLayout == FrequencyTonalCardLayout.twoColumn
+                            ? FrequencyTonalCardLayout.twoRow
+                            : FrequencyTonalCardLayout.twoColumn;
+                        appState.setFrequencyTonalCardLayout(next);
+                      },
                     ),
                   ],
                 ),
@@ -1372,7 +1637,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                     // Live Mode Group 2: Caps (LZF default, LZeq, LCeq, LAeq, LCF, LAF)
                     _buildLayerGroup(
                       context: context,
-                      title: 'CAPS',
+                      title: 'CAPS (LIVE)',
                       child: Wrap(
                         spacing: 2,
                         runSpacing: 2,
@@ -1496,7 +1761,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                     // Measuring / Saved Mode Group 3: Caps (LZeq, LCeq, LAeq, LZF, LCF, LAF)
                     _buildLayerGroup(
                       context: context,
-                      title: 'CAPS',
+                      title: 'CAPS (LIVE)',
                       child: Wrap(
                         spacing: 2,
                         runSpacing: 2,
@@ -1578,284 +1843,203 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
             ],
             const SizedBox(height: 8),
 
-            // Scale Legend & Cursor Values Overlay Box
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.start,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      activeMode == OctavePlotMode.liveSingle
-                          ? 'Live Telemetry [dB]'
-                          : 'Acoustic Spectrum [dB]',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: HbkgColors.adaptiveTextPrimary(context)),
-                    ),
-                    Text(
-                      _extendRange ? 'Scale: 0–140 dB' : 'Scale: 10–90 dB',
-                      style: TextStyle(fontSize: 10.5, color: HbkgColors.adaptiveTextSecondary(context)),
-                    ),
-                  ],
-                ),
-
-                // Cursor Values overlay box
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF161920) : const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.9), width: 1.4),
-                  ),
-                  child: Column(
+            // Scale Legend & Cursor Values Overlay Box (Dedicated Fixed Height: 165px prevents canvas jumping)
+            SizedBox(
+              height: 165,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(width: 8, height: 8, decoration: const BoxDecoration(color: Color(0xFFF59E0B), shape: BoxShape.circle)),
-                          const SizedBox(width: 6),
-                          Text(cursorTitle, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: HbkgColors.adaptiveTextPrimary(context))),
-                        ],
+                      const SizedBox(height: 6),
+                      Text(
+                        activeMode == OctavePlotMode.liveSingle
+                            ? 'Live Telemetry [dB]'
+                            : 'Acoustic Spectrum [dB]',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: HbkgColors.adaptiveTextPrimary(context)),
                       ),
-                      const SizedBox(height: 3),
-                      if (isBroadbandHover) ...[
-                        // Always display all 3 Broadband Totals (Z, C, A) regardless of band filter checkboxes
-                        if (activeMode == OctavePlotMode.liveSingle) ...[
-                          _buildCursorRow(
-                            label: _liveBarIsLeq ? 'LZeq,t' : 'LZ$_timeSuffix',
-                            val: _liveBarIsLeq ? (widget.data.lzf > 0 ? widget.data.lzf : lzfTotal) : lzfTotal,
-                            color: _resolveColor('Z'),
-                            isHighlighted: _hoveredIndex == -3,
-                          ),
-                          _buildCursorRow(
-                            label: _liveBarIsLeq ? 'LCeq,t' : 'LC$_timeSuffix',
-                            val: _liveBarIsLeq ? (widget.data.lcf > 0 ? widget.data.lcf : lcfTotal) : lcfTotal,
-                            color: _resolveColor('C'),
-                            isHighlighted: _hoveredIndex == -2,
-                          ),
-                          _buildCursorRow(
-                            label: _liveBarIsLeq ? 'LAeq,t' : 'LA$_timeSuffix',
-                            val: _liveBarIsLeq ? (widget.data.laeqShort > 0 ? widget.data.laeqShort : lafTotal) : lafTotal,
-                            color: _resolveColor('A'),
-                            isHighlighted: _hoveredIndex == -1,
-                          ),
-                        ] else ...[
-                          _buildCursorRow(
-                            label: 'LZeq',
-                            val: lzeqTotal,
-                            color: _resolveColor('Z'),
-                            isHighlighted: _hoveredIndex == -3,
-                          ),
-                          _buildCursorRow(
-                            label: 'LCeq',
-                            val: lceqTotal,
-                            color: _resolveColor('C'),
-                            isHighlighted: _hoveredIndex == -2,
-                            statusText: (lceqTotal <= 0) ? '--- (Disabled)' : null,
-                          ),
-                          _buildCursorRow(
-                            label: 'LAeq',
-                            val: laeqTotal,
-                            color: _resolveColor('A'),
-                            isHighlighted: _hoveredIndex == -1,
-                          ),
-                        ],
-                      ] else ...[
-                        if (activeMode == OctavePlotMode.liveSingle) ...[
-                          if (_liveBarIsLeq) ...[
-                            if (_weightZ)
-                              _buildCursorRow(
-                                label: 'LZeq,t',
-                                val: shortLeqZ[_hoveredIndex!],
-                                color: _resolveBarColor('Z'),
-                                isHighlighted: false,
-                              ),
-                            if (_weightC)
-                              _buildCursorRow(
-                                label: 'LCeq,t',
-                                val: shortLeqC[_hoveredIndex!],
-                                color: _resolveBarColor('C'),
-                                isHighlighted: false,
-                              ),
-                            if (_weightA)
-                              _buildCursorRow(
-                                label: 'LAeq,t',
-                                val: shortLeqA[_hoveredIndex!],
-                                color: _resolveBarColor('A'),
-                                isHighlighted: false,
-                              ),
-                          ] else ...[
-                            if (_weightZ)
-                              _buildCursorRow(
-                                label: 'LZ$_timeSuffix',
-                                val: instZ[_hoveredIndex!],
-                                color: _resolveBarColor('Z'),
-                                isHighlighted: false,
-                              ),
-                            if (_weightC)
-                              _buildCursorRow(
-                                label: 'LC$_timeSuffix',
-                                val: instC[_hoveredIndex!],
-                                color: _resolveBarColor('C'),
-                                isHighlighted: false,
-                              ),
-                            if (_weightA)
-                              _buildCursorRow(
-                                label: 'LA$_timeSuffix',
-                                val: instA[_hoveredIndex!],
-                                color: _resolveBarColor('A'),
-                                isHighlighted: false,
-                              ),
-                          ],
-                          if (_liveCapLZeq)
-                            _buildCursorRow(
-                              label: 'LZeq (Cap)',
-                              val: shortLeqZ[_hoveredIndex!],
-                              color: _resolveCapColor('Z', isDark),
-                              isHighlighted: false,
-                            ),
-                          if (_liveCapLCeq)
-                            _buildCursorRow(
-                              label: 'LCeq (Cap)',
-                              val: shortLeqC[_hoveredIndex!],
-                              color: _resolveCapColor('C', isDark),
-                              isHighlighted: false,
-                            ),
-                          if (_liveCapLAeq)
-                            _buildCursorRow(
-                              label: 'LAeq (Cap)',
-                              val: shortLeqA[_hoveredIndex!],
-                              color: _resolveCapColor('A', isDark),
-                              isHighlighted: false,
-                            ),
-                          if (_liveCapLZF)
-                            _buildCursorRow(
-                              label: 'LZ$_timeSuffix (Cap)',
-                              val: instZ[_hoveredIndex!],
-                              color: _resolveCapColor('Z', isDark),
-                              isHighlighted: false,
-                            ),
-                          if (_liveCapLCF)
-                            _buildCursorRow(
-                              label: 'LC$_timeSuffix (Cap)',
-                              val: instC[_hoveredIndex!],
-                              color: _resolveCapColor('C', isDark),
-                              isHighlighted: false,
-                            ),
-                          if (_liveCapLAF)
-                            _buildCursorRow(
-                              label: 'LA$_timeSuffix (Cap)',
-                              val: instA[_hoveredIndex!],
-                              color: _resolveCapColor('A', isDark),
-                              isHighlighted: false,
-                            ),
-                        ] else ...[
-                          if (_barStyle == OctaveBarStyle.grouped) ...[
-                            // In Group mode: display all 3 (Z, C, A) at that band with marker arrow on the clicked bar
-                            _buildCursorRow(
-                              label: 'LZeq',
-                              val: cumulLeqZ[_hoveredIndex!],
-                              color: _resolveColor('Z'),
-                              isHighlighted: _hoveredSubBand == 'Z',
-                            ),
-                            _buildCursorRow(
-                              label: 'LCeq',
-                              val: cumulLeqC[_hoveredIndex!],
-                              color: _resolveColor('C'),
-                              isHighlighted: _hoveredSubBand == 'C',
-                              statusText: (cumulLeqC[_hoveredIndex!] <= 0 && activeMode == OctavePlotMode.savedTriple) ? '--- (Disabled)' : null,
-                            ),
-                            _buildCursorRow(
-                              label: 'LAeq',
-                              val: cumulLeqA[_hoveredIndex!],
-                              color: _resolveColor('A'),
-                              isHighlighted: _hoveredSubBand == 'A',
-                            ),
-                          ] else ...[
-                            // In Overlapping / Caps mode: display the weightings selected in toolbar checkboxes
-                            if (_weightZ)
-                              _buildCursorRow(
-                                label: 'LZeq',
-                                val: cumulLeqZ[_hoveredIndex!],
-                                color: _resolveColor('Z'),
-                                isHighlighted: _hoveredSubBand == 'Z',
-                              ),
-                            if (_weightC)
-                              _buildCursorRow(
-                                label: 'LCeq',
-                                val: cumulLeqC[_hoveredIndex!],
-                                color: _resolveColor('C'),
-                                isHighlighted: _hoveredSubBand == 'C',
-                                statusText: (cumulLeqC[_hoveredIndex!] <= 0 && activeMode == OctavePlotMode.savedTriple) ? '--- (Disabled)' : null,
-                              ),
-                            if (_weightA)
-                              _buildCursorRow(
-                                label: 'LAeq',
-                                val: cumulLeqA[_hoveredIndex!],
-                                color: _resolveColor('A'),
-                                isHighlighted: _hoveredSubBand == 'A',
-                              ),
-                          ],
-                        ],
-                        if (activeMode != OctavePlotMode.liveSingle && _measShowL10)
-                          _buildCursorRow(label: 'L${_percentileWeighting}10', val: spectrumL10[_hoveredIndex!], color: _resolveColor('L10'), isHighlighted: false),
-                        if (activeMode != OctavePlotMode.liveSingle && _measShowL50)
-                          _buildCursorRow(label: 'L${_percentileWeighting}50', val: spectrumL50[_hoveredIndex!], color: _resolveColor('L50'), isHighlighted: false),
-                        if (activeMode != OctavePlotMode.liveSingle && _measShowL90)
-                          _buildCursorRow(label: 'L${_percentileWeighting}90', val: spectrumL90[_hoveredIndex!], color: _resolveColor('L90'), isHighlighted: false),
-                        if (activeMode != OctavePlotMode.liveSingle) ...[
-                          if (_liveCapLZeq)
-                            _buildCursorRow(
-                              label: 'LZeq (Cap)',
-                              val: shortLeqZ[_hoveredIndex!],
-                              color: _resolveCapColor('Z', isDark),
-                              isHighlighted: false,
-                            ),
-                          if (_liveCapLCeq)
-                            _buildCursorRow(
-                              label: 'LCeq (Cap)',
-                              val: shortLeqC[_hoveredIndex!],
-                              color: _resolveCapColor('C', isDark),
-                              isHighlighted: false,
-                            ),
-                          if (_liveCapLAeq)
-                            _buildCursorRow(
-                              label: 'LAeq (Cap)',
-                              val: shortLeqA[_hoveredIndex!],
-                              color: _resolveCapColor('A', isDark),
-                              isHighlighted: false,
-                            ),
-                          if (_liveCapLZF)
-                            _buildCursorRow(
-                              label: 'LZ$_timeSuffix (Cap)',
-                              val: instZ[_hoveredIndex!],
-                              color: _resolveCapColor('Z', isDark),
-                              isHighlighted: false,
-                            ),
-                          if (_liveCapLCF)
-                            _buildCursorRow(
-                              label: 'LC$_timeSuffix (Cap)',
-                              val: instC[_hoveredIndex!],
-                              color: _resolveCapColor('C', isDark),
-                              isHighlighted: false,
-                            ),
-                          if (_liveCapLAF)
-                            _buildCursorRow(
-                              label: 'LA$_timeSuffix (Cap)',
-                              val: instA[_hoveredIndex!],
-                              color: _resolveCapColor('A', isDark),
-                              isHighlighted: false,
-                            ),
-                        ],
-                      ],
+                      Text(
+                        _extendRange ? 'Scale: -40 to 140 dB' : 'Scale: 10 to 90 dB',
+                        style: TextStyle(fontSize: 10.5, color: HbkgColors.adaptiveTextSecondary(context)),
+                      ),
                     ],
                   ),
-                ),
-              ],
+                  const Spacer(),
+
+                  // Cursor & Tone / Dominant Info Cards (Placed horizontally or stacked in fixed 150px height)
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: appState.frequencyTonalCardLayout == FrequencyTonalCardLayout.twoRow
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              _buildSpectrumInfoCard(
+                                context: context,
+                                title: primaryCardTitle,
+                                accentColor: primaryCardAccent,
+                                iconData: primaryCardIcon,
+                                inspectIndex: primaryCardInspectIndex,
+                                isDark: isDark,
+                                activeMode: activeMode,
+                                frequencies: frequencies,
+                                shortLeqZ: shortLeqZ,
+                                shortLeqC: shortLeqC,
+                                shortLeqA: shortLeqA,
+                                instZ: instZ,
+                                instC: instC,
+                                instA: instA,
+                                cumulLeqZ: cumulLeqZ,
+                                cumulLeqC: cumulLeqC,
+                                cumulLeqA: cumulLeqA,
+                                spectrumL10: spectrumL10,
+                                spectrumL50: spectrumL50,
+                                spectrumL90: spectrumL90,
+                                lzfTotal: lzfTotal,
+                                lcfTotal: lcfTotal,
+                                lafTotal: lafTotal,
+                                lzeqTotal: lzeqTotal,
+                                lceqTotal: lceqTotal,
+                                laeqTotal: laeqTotal,
+                                appState: appState,
+                                tonalResult: tonalResult,
+                                isToneCard: isToneMode,
+                                statusSubtitle: primaryCardSubtitle,
+                                showClear: !hasDistinctManualSelection && manualIdx != null,
+                                onClear: () => setState(() {
+                                  _hoveredIndex = null;
+                                  _hoveredSubBand = null;
+                                }),
+                              ),
+                              if (hasDistinctManualSelection) ...[
+                                const SizedBox(height: 4),
+                                _buildSpectrumInfoCard(
+                                  context: context,
+                                  title: manualTitle,
+                                  accentColor: const Color(0xFFF59E0B),
+                                  iconData: Icons.ads_click,
+                                  inspectIndex: manualIdx,
+                                  isDark: isDark,
+                                  activeMode: activeMode,
+                                  frequencies: frequencies,
+                                  shortLeqZ: shortLeqZ,
+                                  shortLeqC: shortLeqC,
+                                  shortLeqA: shortLeqA,
+                                  instZ: instZ,
+                                  instC: instC,
+                                  instA: instA,
+                                  cumulLeqZ: cumulLeqZ,
+                                  cumulLeqC: cumulLeqC,
+                                  cumulLeqA: cumulLeqA,
+                                  spectrumL10: spectrumL10,
+                                  spectrumL50: spectrumL50,
+                                  spectrumL90: spectrumL90,
+                                  lzfTotal: lzfTotal,
+                                  lcfTotal: lcfTotal,
+                                  lafTotal: lafTotal,
+                                  lzeqTotal: lzeqTotal,
+                                  lceqTotal: lceqTotal,
+                                  laeqTotal: laeqTotal,
+                                  appState: appState,
+                                  tonalResult: tonalResult,
+                                  showClear: true,
+                                  onClear: () => setState(() {
+                                    _hoveredIndex = null;
+                                    _hoveredSubBand = null;
+                                  }),
+                                ),
+                              ],
+                            ],
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              // When a distinct manual selection is active, show Manual card on the left
+                              if (hasDistinctManualSelection) ...[
+                                _buildSpectrumInfoCard(
+                                  context: context,
+                                  title: manualTitle,
+                                  accentColor: const Color(0xFFF59E0B),
+                                  iconData: Icons.ads_click,
+                                  inspectIndex: manualIdx,
+                                  isDark: isDark,
+                                  activeMode: activeMode,
+                                  frequencies: frequencies,
+                                  shortLeqZ: shortLeqZ,
+                                  shortLeqC: shortLeqC,
+                                  shortLeqA: shortLeqA,
+                                  instZ: instZ,
+                                  instC: instC,
+                                  instA: instA,
+                                  cumulLeqZ: cumulLeqZ,
+                                  cumulLeqC: cumulLeqC,
+                                  cumulLeqA: cumulLeqA,
+                                  spectrumL10: spectrumL10,
+                                  spectrumL50: spectrumL50,
+                                  spectrumL90: spectrumL90,
+                                  lzfTotal: lzfTotal,
+                                  lcfTotal: lcfTotal,
+                                  lafTotal: lafTotal,
+                                  lzeqTotal: lzeqTotal,
+                                  lceqTotal: lceqTotal,
+                                  laeqTotal: laeqTotal,
+                                  appState: appState,
+                                  tonalResult: tonalResult,
+                                  showClear: true,
+                                  onClear: () => setState(() {
+                                    _hoveredIndex = null;
+                                    _hoveredSubBand = null;
+                                  }),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+
+                              // Primary / Auto Card on the right corner
+                              _buildSpectrumInfoCard(
+                                context: context,
+                                title: primaryCardTitle,
+                                accentColor: primaryCardAccent,
+                                iconData: primaryCardIcon,
+                                inspectIndex: primaryCardInspectIndex,
+                                isDark: isDark,
+                                activeMode: activeMode,
+                                frequencies: frequencies,
+                                shortLeqZ: shortLeqZ,
+                                shortLeqC: shortLeqC,
+                                shortLeqA: shortLeqA,
+                                instZ: instZ,
+                                instC: instC,
+                                instA: instA,
+                                cumulLeqZ: cumulLeqZ,
+                                cumulLeqC: cumulLeqC,
+                                cumulLeqA: cumulLeqA,
+                                spectrumL10: spectrumL10,
+                                spectrumL50: spectrumL50,
+                                spectrumL90: spectrumL90,
+                                lzfTotal: lzfTotal,
+                                lcfTotal: lcfTotal,
+                                lafTotal: lafTotal,
+                                lzeqTotal: lzeqTotal,
+                                lceqTotal: lceqTotal,
+                                laeqTotal: laeqTotal,
+                                appState: appState,
+                                tonalResult: tonalResult,
+                                isToneCard: isToneMode,
+                                statusSubtitle: primaryCardSubtitle,
+                                showClear: !hasDistinctManualSelection && manualIdx != null,
+                                onClear: () => setState(() {
+                                  _hoveredIndex = null;
+                                  _hoveredSubBand = null;
+                                }),
+                              ),
+                            ],
+                          ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 8),
 
@@ -1960,23 +2144,23 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                                               if (activeMode == OctavePlotMode.liveSingle) {
                                                 final bars = <(double val, Color col, String label)>[];
                                                 if (_liveBarIsLeq) {
-                                                  if (_weightZ && shortLeqZ[idx] > 0) bars.add((shortLeqZ[idx], _resolveBarColor('Z'), 'LZeq'));
-                                                  if (_weightC && shortLeqC[idx] > 0) bars.add((shortLeqC[idx], _resolveBarColor('C'), 'LCeq'));
-                                                  if (_weightA && shortLeqA[idx] > 0) bars.add((shortLeqA[idx], _resolveBarColor('A'), 'LAeq'));
+                                                  if (_weightZ && shortLeqZ[idx] > minDb) bars.add((shortLeqZ[idx], _resolveBarColor('Z'), 'LZeq'));
+                                                  if (_weightC && shortLeqC[idx] > minDb) bars.add((shortLeqC[idx], _resolveBarColor('C'), 'LCeq'));
+                                                  if (_weightA && shortLeqA[idx] > minDb) bars.add((shortLeqA[idx], _resolveBarColor('A'), 'LAeq'));
                                                 } else {
-                                                  if (_weightZ && instZ[idx] > 0) bars.add((instZ[idx], _resolveBarColor('Z'), 'LZ$_timeSuffix'));
-                                                  if (_weightC && instC[idx] > 0) bars.add((instC[idx], _resolveBarColor('C'), 'LC$_timeSuffix'));
-                                                  if (_weightA && instA[idx] > 0) bars.add((instA[idx], _resolveBarColor('A'), 'LA$_timeSuffix'));
+                                                  if (_weightZ && instZ[idx] > minDb) bars.add((instZ[idx], _resolveBarColor('Z'), 'LZ$_timeSuffix'));
+                                                  if (_weightC && instC[idx] > minDb) bars.add((instC[idx], _resolveBarColor('C'), 'LC$_timeSuffix'));
+                                                  if (_weightA && instA[idx] > minDb) bars.add((instA[idx], _resolveBarColor('A'), 'LA$_timeSuffix'));
                                                 }
                                                 customBars = bars;
 
                                                 final caps = <(double val, Color col, String label)>[];
-                                                if (_liveCapLZeq && shortLeqZ[idx] > 0) caps.add((shortLeqZ[idx], _resolveCapColor('Z', isDark), 'LZeq'));
-                                                if (_liveCapLCeq && shortLeqC[idx] > 0) caps.add((shortLeqC[idx], _resolveCapColor('C', isDark), 'LCeq'));
-                                                if (_liveCapLAeq && shortLeqA[idx] > 0) caps.add((shortLeqA[idx], _resolveCapColor('A', isDark), 'LAeq'));
-                                                if (_liveCapLZF && instZ[idx] > 0) caps.add((instZ[idx], _resolveCapColor('Z', isDark), 'LZ$_timeSuffix'));
-                                                if (_liveCapLCF && instC[idx] > 0) caps.add((instC[idx], _resolveCapColor('C', isDark), 'LC$_timeSuffix'));
-                                                if (_liveCapLAF && instA[idx] > 0) caps.add((instA[idx], _resolveCapColor('A', isDark), 'LA$_timeSuffix'));
+                                                if (_liveCapLZeq && shortLeqZ[idx] > minDb) caps.add((shortLeqZ[idx], _resolveCapColor('Z', isDark), 'LZeq'));
+                                                if (_liveCapLCeq && shortLeqC[idx] > minDb) caps.add((shortLeqC[idx], _resolveCapColor('C', isDark), 'LCeq'));
+                                                if (_liveCapLAeq && shortLeqA[idx] > minDb) caps.add((shortLeqA[idx], _resolveCapColor('A', isDark), 'LAeq'));
+                                                if (_liveCapLZF && instZ[idx] > minDb) caps.add((instZ[idx], _resolveCapColor('Z', isDark), 'LZ$_timeSuffix'));
+                                                if (_liveCapLCF && instC[idx] > minDb) caps.add((instC[idx], _resolveCapColor('C', isDark), 'LC$_timeSuffix'));
+                                                if (_liveCapLAF && instA[idx] > minDb) caps.add((instA[idx], _resolveCapColor('A', isDark), 'LA$_timeSuffix'));
                                                 customCaps = caps;
 
                                                 valZ = 0.0;
@@ -1991,12 +2175,12 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                                                 valA = cumulLeqA[idx];
 
                                                 final caps = <(double val, Color col, String label)>[];
-                                                if (_liveCapLZeq && shortLeqZ[idx] > 0) caps.add((shortLeqZ[idx], _resolveCapColor('Z', isDark), 'LZeq'));
-                                                if (_liveCapLCeq && shortLeqC[idx] > 0) caps.add((shortLeqC[idx], _resolveCapColor('C', isDark), 'LCeq'));
-                                                if (_liveCapLAeq && shortLeqA[idx] > 0) caps.add((shortLeqA[idx], _resolveCapColor('A', isDark), 'LAeq'));
-                                                if (_liveCapLZF && instZ[idx] > 0) caps.add((instZ[idx], _resolveCapColor('Z', isDark), 'LZ$_timeSuffix'));
-                                                if (_liveCapLCF && instC[idx] > 0) caps.add((instC[idx], _resolveCapColor('C', isDark), 'LC$_timeSuffix'));
-                                                if (_liveCapLAF && instA[idx] > 0) caps.add((instA[idx], _resolveCapColor('A', isDark), 'LA$_timeSuffix'));
+                                                if (_liveCapLZeq && shortLeqZ[idx] > minDb) caps.add((shortLeqZ[idx], _resolveCapColor('Z', isDark), 'LZeq'));
+                                                if (_liveCapLCeq && shortLeqC[idx] > minDb) caps.add((shortLeqC[idx], _resolveCapColor('C', isDark), 'LCeq'));
+                                                if (_liveCapLAeq && shortLeqA[idx] > minDb) caps.add((shortLeqA[idx], _resolveCapColor('A', isDark), 'LAeq'));
+                                                if (_liveCapLZF && instZ[idx] > minDb) caps.add((instZ[idx], _resolveCapColor('Z', isDark), 'LZ$_timeSuffix'));
+                                                if (_liveCapLCF && instC[idx] > minDb) caps.add((instC[idx], _resolveCapColor('C', isDark), 'LC$_timeSuffix'));
+                                                if (_liveCapLAF && instA[idx] > minDb) caps.add((instA[idx], _resolveCapColor('A', isDark), 'LA$_timeSuffix'));
                                                 customCaps = caps.isNotEmpty ? caps : null;
                                                 valCap = null;
                                               }
@@ -2018,25 +2202,38 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                                                       _hoveredSubBand = null;
                                                     }
                                                   }),
-                                                  child: Padding(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 1.0),
-                                                    child: _buildContextAwareBar(
-                                                      activeMode: activeMode,
-                                                      freqIndex: idx,
-                                                      freq: freq,
-                                                      valA: valA,
-                                                      valC: valC,
-                                                      valZ: valZ,
-                                                      valL10: l10,
-                                                      valL50: l50,
-                                                      valL90: l90,
-                                                      valCap: valCap,
-                                                      customBars: customBars,
-                                                      customCaps: customCaps,
-                                                      minDb: minDb,
-                                                      rangeDb: rangeDb,
-                                                      isHovered: isHovered,
-                                                    ),
+                                                  child: Builder(
+                                                    builder: (context) {
+                                                      final freqHz = TonalFrequencies.parseLabelToHz(freq) ?? -999.0;
+                                                      final isToneDetected = isToneMode && tonalResult.detectedBandsHz.contains(freqHz);
+                                                      final isTonePrimary = isToneMode && tonalResult.primaryDetection?.primaryHz == freqHz;
+                                                      final isPairedTone = isToneMode && tonalResult.detections.any((d) => d.isPairedPeak && d.allInvolvedBandsHz.contains(freqHz));
+
+                                                      return Padding(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 1.0),
+                                                        child: _buildContextAwareBar(
+                                                          activeMode: activeMode,
+                                                          freqIndex: idx,
+                                                          freq: freq,
+                                                          valA: valA,
+                                                          valC: valC,
+                                                          valZ: valZ,
+                                                          valL10: l10,
+                                                          valL50: l50,
+                                                          valL90: l90,
+                                                          valCap: valCap,
+                                                          customBars: customBars,
+                                                          customCaps: customCaps,
+                                                          minDb: minDb,
+                                                          rangeDb: rangeDb,
+                                                          isHovered: isHovered,
+                                                          isHighestPeak: bandSelectionMode == FrequencyBandSelectionMode.dominant && autoHighestBandIndex == idx,
+                                                          isToneDetected: isToneDetected,
+                                                          isTonePrimary: isTonePrimary,
+                                                          isPairedTone: isPairedTone,
+                                                        ),
+                                                      );
+                                                    },
                                                   ),
                                                 ),
                                               );
@@ -2051,89 +2248,102 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                                     color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
                                   ),
 
-                                  // Distinct A, C & Z total columns on the right
+                                  // Distinct Total Broadband Column(s) on the right
                                   SizedBox(
-                                    width: 90,
-                                    child: Row(
-                                      crossAxisAlignment: CrossAxisAlignment.end,
-                                      children: [
-                                        // Column 1: A
-                                        Expanded(
-                                          child: InkWell(
-                                            onTap: () => setState(() => _hoveredIndex = _hoveredIndex == -1 ? null : -1),
-                                            child: Padding(
-                                              padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                                              child: _buildSingleTotalColumn(
-                                                val: activeMode == OctavePlotMode.liveSingle
-                                                    ? liveTotalA
-                                                    : laeqTotal,
-                                                caps: [
-                                                  if (_liveCapLAeq && liveTotalA > 0) (liveTotalA, _resolveCapColor('A', isDark)),
-                                                  if (_liveCapLAF && lafTotal > 0) (lafTotal, _resolveCapColor('A', isDark)),
-                                                ],
-                                                color: _resolveBarColor('A'),
-                                                minDb: minDb,
-                                                rangeDb: rangeDb,
-                                                isHovered: _hoveredIndex == -1,
-                                                tooltipMessage: activeMode == OctavePlotMode.liveSingle
-                                                    ? 'Total A: ${_liveBarIsLeq ? "LAeq,t" : "LA$_timeSuffix"}=${liveTotalA.toStringAsFixed(1)} dB'
-                                                    : 'Total LAeq: ${laeqTotal.toStringAsFixed(1)} dB',
-                                              ),
-                                            ),
+                                    width: _barStyle == OctaveBarStyle.overlapping ? 36.0 : 90.0,
+                                    child: _barStyle == OctaveBarStyle.overlapping
+                                        ? _buildOverlappingTotalColumn(
+                                            activeMode: activeMode,
+                                            liveTotalZ: liveTotalZ,
+                                            liveTotalC: liveTotalC,
+                                            liveTotalA: liveTotalA,
+                                            lzfTotal: lzfTotal,
+                                            lcfTotal: lcfTotal,
+                                            lafTotal: lafTotal,
+                                            lzeqTotal: lzeqTotal,
+                                            lceqTotal: lceqTotal,
+                                            laeqTotal: laeqTotal,
+                                            minDb: minDb,
+                                            rangeDb: rangeDb,
+                                            isDark: isDark,
+                                          )
+                                        : Row(
+                                            crossAxisAlignment: CrossAxisAlignment.end,
+                                            children: [
+                                              // Column 1: Z (Flat Z unweighted first)
+                                              if (_weightZ)
+                                                Expanded(
+                                                  child: InkWell(
+                                                    onTap: () => setState(() => _hoveredIndex = _hoveredIndex == -3 ? null : -3),
+                                                    child: Padding(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                                                      child: _buildSingleTotalColumn(
+                                                        val: activeMode == OctavePlotMode.liveSingle ? liveTotalZ : lzeqTotal,
+                                                        caps: [
+                                                          if (_liveCapLZeq && liveTotalZ > minDb) (liveTotalZ, _resolveCapColor('Z', isDark)),
+                                                          if (_liveCapLZF && lzfTotal > minDb) (lzfTotal, _resolveCapColor('Z', isDark)),
+                                                        ],
+                                                        color: _resolveBarColor('Z'),
+                                                        minDb: minDb,
+                                                        rangeDb: rangeDb,
+                                                        isHovered: _hoveredIndex == -3,
+                                                        tooltipMessage: activeMode == OctavePlotMode.liveSingle
+                                                            ? 'Total Z: ${_liveBarIsLeq ? "LZeq,t" : "LZ$_timeSuffix"}=${liveTotalZ.toStringAsFixed(1)} dB'
+                                                            : 'Total LZeq: ${lzeqTotal.toStringAsFixed(1)} dB',
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              // Column 2: C (Middle)
+                                              if (_weightC)
+                                                Expanded(
+                                                  child: InkWell(
+                                                    onTap: () => setState(() => _hoveredIndex = _hoveredIndex == -2 ? null : -2),
+                                                    child: Padding(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                                                      child: _buildSingleTotalColumn(
+                                                        val: activeMode == OctavePlotMode.liveSingle ? liveTotalC : lceqTotal,
+                                                        caps: [
+                                                          if (_liveCapLCeq && liveTotalC > minDb) (liveTotalC, _resolveCapColor('C', isDark)),
+                                                          if (_liveCapLCF && lcfTotal > minDb) (lcfTotal, _resolveCapColor('C', isDark)),
+                                                        ],
+                                                        color: _resolveBarColor('C'),
+                                                        minDb: minDb,
+                                                        rangeDb: rangeDb,
+                                                        isHovered: _hoveredIndex == -2,
+                                                        tooltipMessage: activeMode == OctavePlotMode.liveSingle
+                                                            ? 'Total C: ${_liveBarIsLeq ? "LCeq,t" : "LC$_timeSuffix"}=${liveTotalC > minDb ? liveTotalC.toStringAsFixed(1) : "---"} dB'
+                                                            : (lceqTotal > minDb ? 'Total LCeq: ${lceqTotal.toStringAsFixed(1)} dB' : 'Total LCeq: --- (Disabled / Not Logged)'),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              // Column 3: A (Right)
+                                              if (_weightA)
+                                                Expanded(
+                                                  child: InkWell(
+                                                    onTap: () => setState(() => _hoveredIndex = _hoveredIndex == -1 ? null : -1),
+                                                    child: Padding(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                                                      child: _buildSingleTotalColumn(
+                                                        val: activeMode == OctavePlotMode.liveSingle ? liveTotalA : laeqTotal,
+                                                        caps: [
+                                                          if (_liveCapLAeq && liveTotalA > minDb) (liveTotalA, _resolveCapColor('A', isDark)),
+                                                          if (_liveCapLAF && lafTotal > minDb) (lafTotal, _resolveCapColor('A', isDark)),
+                                                        ],
+                                                        color: _resolveBarColor('A'),
+                                                        minDb: minDb,
+                                                        rangeDb: rangeDb,
+                                                        isHovered: _hoveredIndex == -1,
+                                                        tooltipMessage: activeMode == OctavePlotMode.liveSingle
+                                                            ? 'Total A: ${_liveBarIsLeq ? "LAeq,t" : "LA$_timeSuffix"}=${liveTotalA.toStringAsFixed(1)} dB'
+                                                            : 'Total LAeq: ${laeqTotal.toStringAsFixed(1)} dB',
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
                                           ),
-                                        ),
-                                        // Column 2: C
-                                        Expanded(
-                                          child: InkWell(
-                                            onTap: () => setState(() => _hoveredIndex = _hoveredIndex == -2 ? null : -2),
-                                            child: Padding(
-                                              padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                                              child: _buildSingleTotalColumn(
-                                                val: activeMode == OctavePlotMode.liveSingle
-                                                    ? liveTotalC
-                                                    : lceqTotal,
-                                                caps: [
-                                                  if (_liveCapLCeq && liveTotalC > 0) (liveTotalC, _resolveCapColor('C', isDark)),
-                                                  if (_liveCapLCF && lcfTotal > 0) (lcfTotal, _resolveCapColor('C', isDark)),
-                                                ],
-                                                color: _resolveBarColor('C'),
-                                                minDb: minDb,
-                                                rangeDb: rangeDb,
-                                                isHovered: _hoveredIndex == -2,
-                                                tooltipMessage: activeMode == OctavePlotMode.liveSingle
-                                                    ? 'Total C: ${_liveBarIsLeq ? "LCeq,t" : "LC$_timeSuffix"}=${liveTotalC > 0 ? liveTotalC.toStringAsFixed(1) : "---"} dB'
-                                                    : (lceqTotal > 0 ? 'Total LCeq: ${lceqTotal.toStringAsFixed(1)} dB' : 'Total LCeq: --- (Disabled / Not Logged)'),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                        // Column 3: Z
-                                        Expanded(
-                                          child: InkWell(
-                                            onTap: () => setState(() => _hoveredIndex = _hoveredIndex == -3 ? null : -3),
-                                            child: Padding(
-                                              padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                                              child: _buildSingleTotalColumn(
-                                                val: activeMode == OctavePlotMode.liveSingle
-                                                    ? liveTotalZ
-                                                    : lzeqTotal,
-                                                caps: [
-                                                  if (_liveCapLZeq && liveTotalZ > 0) (liveTotalZ, _resolveCapColor('Z', isDark)),
-                                                  if (_liveCapLZF && lzfTotal > 0) (lzfTotal, _resolveCapColor('Z', isDark)),
-                                                ],
-                                                color: _resolveBarColor('Z'),
-                                                minDb: minDb,
-                                                rangeDb: rangeDb,
-                                                isHovered: _hoveredIndex == -3,
-                                                tooltipMessage: activeMode == OctavePlotMode.liveSingle
-                                                    ? 'Total Z: ${_liveBarIsLeq ? "LZeq,t" : "LZ$_timeSuffix"}=${liveTotalZ.toStringAsFixed(1)} dB'
-                                                    : 'Total LZeq: ${lzeqTotal.toStringAsFixed(1)} dB',
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
                                   ),
                                 ],
                               );
@@ -2142,12 +2352,28 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                         ),
                       ),
 
-                      // Red Vertical Cursor Line across selected band
-                      if (_hoveredIndex != null && _hoveredIndex! >= 0 && _hoveredIndex! < frequencies.length) ...[
+                      // Vertical Cursor Lines: manual cursor (amber) and tone primary / auto peak (purple / sky blue)
+                      if (hasDistinctManualSelection && manualIdx >= 0 && manualIdx < frequencies.length) ...[
                         _buildVerticalCursorOverlay(
-                          selectedIndex: _hoveredIndex!,
+                          selectedIndex: manualIdx,
                           totalBands: frequencies.length,
                           totalWidth: constraints.maxWidth,
+                          color: const Color(0xFFF59E0B),
+                        ),
+                      ],
+                      if (primaryCardInspectIndex != null && primaryCardInspectIndex >= 0 && primaryCardInspectIndex < frequencies.length) ...[
+                        _buildVerticalCursorOverlay(
+                          selectedIndex: primaryCardInspectIndex,
+                          totalBands: frequencies.length,
+                          totalWidth: constraints.maxWidth,
+                          color: primaryCardAccent,
+                        ),
+                      ] else if (!hasDistinctManualSelection && effectiveInspectIndex != null && effectiveInspectIndex >= 0 && effectiveInspectIndex < frequencies.length) ...[
+                        _buildVerticalCursorOverlay(
+                          selectedIndex: effectiveInspectIndex,
+                          totalBands: frequencies.length,
+                          totalWidth: constraints.maxWidth,
+                          color: primaryCardAccent,
                         ),
                       ],
                     ],
@@ -2169,17 +2395,23 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                         final freq = frequencies[idx];
                         final isTick = isMajorOctaveTick(freq, widget.frequencyMode);
                         return Expanded(
-                          child: Center(
-                            child: Text(
-                              isTick ? freq : '',
-                              style: TextStyle(
-                                fontSize: 9.0,
-                                fontWeight: FontWeight.w600,
-                                color: HbkgColors.adaptiveTextSecondary(context),
+                          child: InkWell(
+                            onTap: () => setState(() {
+                              _hoveredIndex = _hoveredIndex == idx ? null : idx;
+                              _hoveredSubBand = null;
+                            }),
+                            child: Center(
+                              child: Text(
+                                isTick ? freq : '',
+                                style: TextStyle(
+                                  fontSize: 9.0,
+                                  fontWeight: FontWeight.w600,
+                                  color: HbkgColors.adaptiveTextSecondary(context),
+                                ),
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.visible,
                               ),
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.visible,
                             ),
                           ),
                         );
@@ -2188,21 +2420,37 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                   ),
                   const SizedBox(width: 17.5),
                   SizedBox(
-                    width: 90,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: activeMode == OctavePlotMode.liveSingle
-                          ? [
-                              Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text(_liveBarIsLeq ? 'LAeq' : 'LA$_timeSuffix', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: _resolveColor('A')))))),
-                              Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text(_liveBarIsLeq ? 'LCeq' : 'LC$_timeSuffix', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: _resolveColor('C')))))),
-                              Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text(_liveBarIsLeq ? 'LZeq' : 'LZ$_timeSuffix', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: _resolveColor('Z')))))),
-                            ]
-                          : [
-                              Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text('LAeq', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: _resolveColor('A')))))),
-                              Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text('LCeq', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: _resolveColor('C')))))),
-                              Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text('LZeq', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: _resolveColor('Z')))))),
-                            ],
-                    ),
+                    width: _barStyle == OctaveBarStyle.overlapping ? 36.0 : 90.0,
+                    child: _barStyle == OctaveBarStyle.overlapping
+                        ? Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Total',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: _hoveredIndex != null && _hoveredIndex! < 0
+                                      ? Colors.amberAccent
+                                      : HbkgColors.adaptiveTextSecondary(context),
+                                ),
+                              ),
+                            ),
+                          )
+                        : Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: activeMode == OctavePlotMode.liveSingle
+                                ? [
+                                    if (_weightZ) Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text(_liveBarIsLeq ? 'LZeq' : 'LZ$_timeSuffix', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: _resolveColor('Z')))))),
+                                    if (_weightC) Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text(_liveBarIsLeq ? 'LCeq' : 'LC$_timeSuffix', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: _resolveColor('C')))))),
+                                    if (_weightA) Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text(_liveBarIsLeq ? 'LAeq' : 'LA$_timeSuffix', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: _resolveColor('A')))))),
+                                  ]
+                                : [
+                                    if (_weightZ) Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text('LZeq', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: _resolveColor('Z')))))),
+                                    if (_weightC) Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text('LCeq', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: _resolveColor('C')))))),
+                                    if (_weightA) Expanded(child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: Text('LAeq', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: _resolveColor('A')))))),
+                                  ],
+                          ),
                   ),
                 ],
               ),
@@ -2240,6 +2488,10 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
     required double minDb,
     required double rangeDb,
     required bool isHovered,
+    bool isHighestPeak = false,
+    bool isToneDetected = false,
+    bool isTonePrimary = false,
+    bool isPairedTone = false,
   }) {
     final List<(double val, Color col, String label)> activeBars = [];
     final List<(double val, Color col, String label)> activeCaps = [];
@@ -2248,21 +2500,21 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
       activeBars.addAll(customBars);
     } else {
       // Add selected frequency weightings
-      if (_weightZ && valZ > 0) activeBars.add((valZ, _resolveBarColor('Z'), activeMode == OctavePlotMode.liveSingle ? 'LZ$_timeSuffix' : 'LZeq'));
-      if (_weightC && valC > 0) activeBars.add((valC, _resolveBarColor('C'), activeMode == OctavePlotMode.liveSingle ? 'LC$_timeSuffix' : 'LCeq'));
-      if (_weightA && valA > 0) activeBars.add((valA, _resolveBarColor('A'), activeMode == OctavePlotMode.liveSingle ? 'LA$_timeSuffix' : 'LAeq'));
+      if (_weightZ && valZ > minDb) activeBars.add((valZ, _resolveBarColor('Z'), activeMode == OctavePlotMode.liveSingle ? 'LZ$_timeSuffix' : 'LZeq'));
+      if (_weightC && valC > minDb) activeBars.add((valC, _resolveBarColor('C'), activeMode == OctavePlotMode.liveSingle ? 'LC$_timeSuffix' : 'LCeq'));
+      if (_weightA && valA > minDb) activeBars.add((valA, _resolveBarColor('A'), activeMode == OctavePlotMode.liveSingle ? 'LA$_timeSuffix' : 'LAeq'));
 
       // In Measuring / Saved modes, add percentiles if enabled
       if (activeMode != OctavePlotMode.liveSingle) {
-        if (_measShowL10 && valL10 > 0) activeBars.add((valL10, _resolveColor('L10'), 'L10'));
-        if (_measShowL50 && valL50 > 0) activeBars.add((valL50, _resolveColor('L50'), 'L50'));
-        if (_measShowL90 && valL90 > 0) activeBars.add((valL90, _resolveColor('L90'), 'L90'));
+        if (_measShowL10 && valL10 > minDb) activeBars.add((valL10, _resolveColor('L10'), 'L10'));
+        if (_measShowL50 && valL50 > minDb) activeBars.add((valL50, _resolveColor('L50'), 'L50'));
+        if (_measShowL90 && valL90 > minDb) activeBars.add((valL90, _resolveColor('L90'), 'L90'));
       }
     }
 
     if (customCaps != null) {
       activeCaps.addAll(customCaps);
-    } else if (valCap != null && valCap > 0) {
+    } else if (valCap != null && valCap > minDb) {
       final capLabel = 'Cap';
       activeCaps.add((valCap, _resolveColor('Cap'), capLabel));
     }
@@ -2439,12 +2691,35 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
     return Tooltip(
       message: sb.toString().trim(),
       child: Container(
-        decoration: isHovered
+        decoration: isToneDetected
             ? BoxDecoration(
-                border: Border.all(color: const Color(0xFFFBBF24), width: 2.0),
+                border: Border.all(
+                  color: Theme.of(context).brightness == Brightness.dark ? Colors.white : Colors.black,
+                  width: 3.0,
+                ),
                 borderRadius: BorderRadius.circular(2),
+                boxShadow: [
+                  BoxShadow(
+                    color: Theme.of(context).brightness == Brightness.dark ? Colors.black87 : Colors.white70,
+                    blurRadius: 2,
+                    spreadRadius: 0.5,
+                  ),
+                ],
               )
-            : null,
+            : (isHighestPeak
+                ? BoxDecoration(
+                    border: Border.all(
+                      color: Theme.of(context).brightness == Brightness.dark ? HbkgColors.peakBorderDark : HbkgColors.peakBorderLight,
+                      width: 2.0,
+                    ),
+                    borderRadius: BorderRadius.circular(2),
+                  )
+                : (isHovered
+                    ? BoxDecoration(
+                        border: Border.all(color: const Color(0xFFFBBF24), width: 2.0),
+                        borderRadius: BorderRadius.circular(2),
+                      )
+                    : null)),
         child: content,
       ),
     );
@@ -2453,6 +2728,129 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
   // ---------------------------------------------------------------------------
   // TOTAL COLUMN RENDERER
   // ---------------------------------------------------------------------------
+  Widget _buildOverlappingTotalColumn({
+    required OctavePlotMode activeMode,
+    required double liveTotalZ,
+    required double liveTotalC,
+    required double liveTotalA,
+    required double lzfTotal,
+    required double lcfTotal,
+    required double lafTotal,
+    required double lzeqTotal,
+    required double lceqTotal,
+    required double laeqTotal,
+    required double minDb,
+    required double rangeDb,
+    required bool isDark,
+  }) {
+    final double valZ = activeMode == OctavePlotMode.liveSingle ? liveTotalZ : lzeqTotal;
+    final double valC = activeMode == OctavePlotMode.liveSingle ? liveTotalC : lceqTotal;
+    final double valA = activeMode == OctavePlotMode.liveSingle ? liveTotalA : laeqTotal;
+
+    final List<(double val, Color col, String lbl)> items = [];
+    if (_weightZ && valZ > minDb) items.add((valZ, _resolveBarColor('Z'), 'Z'));
+    if (_weightC && valC > minDb) items.add((valC, _resolveBarColor('C'), 'C'));
+    if (_weightA && valA > minDb) items.add((valA, _resolveBarColor('A'), 'A'));
+
+    final List<(double val, Color col, String lbl)> caps = [];
+    if (_liveCapLZeq && liveTotalZ > minDb) caps.add((liveTotalZ, _resolveCapColor('Z', isDark), 'LZeq'));
+    if (_liveCapLZF && lzfTotal > minDb) caps.add((lzfTotal, _resolveCapColor('Z', isDark), 'LZF'));
+    if (_liveCapLCeq && liveTotalC > minDb) caps.add((liveTotalC, _resolveCapColor('C', isDark), 'LCeq'));
+    if (_liveCapLCF && lcfTotal > minDb) caps.add((lcfTotal, _resolveCapColor('C', isDark), 'LCF'));
+    if (_liveCapLAeq && liveTotalA > minDb) caps.add((liveTotalA, _resolveCapColor('A', isDark), 'LAeq'));
+    if (_liveCapLAF && lafTotal > minDb) caps.add((lafTotal, _resolveCapColor('A', isDark), 'LAF'));
+
+    if (items.isEmpty && caps.isEmpty) return const SizedBox();
+
+    int orderPriority(String lbl) {
+      if (lbl == 'Z') return 1;
+      if (lbl == 'C') return 2;
+      return 3;
+    }
+
+    final sorted = List.of(items)..sort((a, b) => orderPriority(a.$3).compareTo(orderPriority(b.$3)));
+    final appState = context.read<AppState>();
+    final hasHiddenWeighting = _weightA && (_weightZ || _weightC);
+    final isInverted = appState.showInversionBorder &&
+        hasHiddenWeighting &&
+        valA > 0 &&
+        ((_weightZ && valZ > 0 && valA > valZ) || (_weightC && valC > 0 && valA > valC));
+
+    final isHovered = _hoveredIndex != null && _hoveredIndex! < 0;
+
+    final barsWidget = Stack(
+      alignment: Alignment.bottomCenter,
+      children: sorted.map((item) {
+        final fraction = ((item.$1 - minDb) / rangeDb).clamp(0.01, 1.0);
+        final isFrontLayer = item.$3 == 'A';
+        return FractionallySizedBox(
+          heightFactor: fraction,
+          widthFactor: 1.0,
+          alignment: Alignment.bottomCenter,
+          child: Container(
+            decoration: BoxDecoration(
+              color: item.$2,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
+              border: Border.all(
+                color: (isFrontLayer && isInverted)
+                    ? Colors.yellowAccent
+                    : (isHovered ? Colors.amberAccent : Colors.black26),
+                width: (isFrontLayer && isInverted) ? 1.0 : (isHovered ? 1.2 : 0.5),
+              ),
+            ),
+          ),
+        );
+      }).toList(),
+    );
+
+    final capWidgets = <Widget>[];
+    for (final cap in caps) {
+      final capFrac = ((cap.$1 - minDb) / rangeDb).clamp(0.01, 1.0);
+      capWidgets.add(
+        FractionallySizedBox(
+          heightFactor: capFrac,
+          widthFactor: 1.0,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: Container(
+              height: 2.2,
+              decoration: BoxDecoration(
+                color: cap.$2,
+                borderRadius: BorderRadius.circular(1.0),
+                border: Border.all(color: isDark ? Colors.white70 : Colors.black45, width: 0.5),
+                boxShadow: const [
+                  BoxShadow(color: Colors.black45, blurRadius: 1.0, offset: Offset(0, 1)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final tooltipMsg = 'Total Broadband:\n'
+        '${_weightZ ? "Z: ${valZ.toStringAsFixed(1)} dB\n" : ""}'
+        '${_weightC ? "C: ${valC > 0 ? valC.toStringAsFixed(1) : "---"} dB\n" : ""}'
+        '${_weightA ? "A: ${valA.toStringAsFixed(1)} dB" : ""}';
+
+    return Tooltip(
+      message: tooltipMsg.trim(),
+      child: InkWell(
+        onTap: () => setState(() => _hoveredIndex = _hoveredIndex == -1 ? null : -1),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2.0),
+          child: Stack(
+            alignment: Alignment.bottomCenter,
+            children: [
+              barsWidget,
+              ...capWidgets,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildSingleTotalColumn({
     required double val,
     double? valCap,
@@ -2585,8 +2983,10 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
     required int selectedIndex,
     required int totalBands,
     required double totalWidth,
+    Color color = const Color(0xFFF59E0B),
   }) {
-    final availableWidth = totalWidth - 28.0 - 107.5;
+    final totalSectionWidth = _barStyle == OctaveBarStyle.overlapping ? 36.0 : 90.0;
+    final availableWidth = totalWidth - 28.0 - (totalSectionWidth + 17.5);
     if (availableWidth <= 0) return const SizedBox();
     final bandWidth = availableWidth / totalBands;
     final leftPos = 28.0 + (selectedIndex * bandWidth) + (bandWidth / 2) - 1.0;
@@ -2598,8 +2998,424 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
       child: IgnorePointer(
         child: Container(
           width: 2.0,
-          color: const Color(0xFFF59E0B).withValues(alpha: 0.85),
+          color: color.withValues(alpha: 0.85),
         ),
+      ),
+    );
+  }
+
+  Widget _buildSpectrumInfoCard({
+    required BuildContext context,
+    required String title,
+    required Color accentColor,
+    required IconData iconData,
+    required int? inspectIndex,
+    required bool isDark,
+    required OctavePlotMode activeMode,
+    required List<String> frequencies,
+    required List<double> shortLeqZ,
+    required List<double> shortLeqC,
+    required List<double> shortLeqA,
+    required List<double> instZ,
+    required List<double> instC,
+    required List<double> instA,
+    required List<double> cumulLeqZ,
+    required List<double> cumulLeqC,
+    required List<double> cumulLeqA,
+    required List<double> spectrumL10,
+    required List<double> spectrumL50,
+    required List<double> spectrumL90,
+    required double lzfTotal,
+    required double lcfTotal,
+    required double lafTotal,
+    required double lzeqTotal,
+    required double lceqTotal,
+    required double laeqTotal,
+    required AppState appState,
+    TonalAnalysisResult? tonalResult,
+    bool isToneCard = false,
+    bool showClear = false,
+    VoidCallback? onClear,
+    String? statusSubtitle,
+  }) {
+    final bool isBroadbandHover = inspectIndex == null || inspectIndex < 0;
+
+    return Container(
+      constraints: BoxConstraints(
+        minHeight: appState.frequencyTonalCardLayout == FrequencyTonalCardLayout.twoRow ? 65.0 : 138.0,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF161920) : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: accentColor.withValues(alpha: 0.9), width: 1.4),
+        boxShadow: [
+          BoxShadow(
+            color: accentColor.withValues(alpha: 0.08),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: accentColor, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 5),
+              Icon(iconData, size: 12, color: accentColor),
+              const SizedBox(width: 4),
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: HbkgColors.adaptiveTextPrimary(context),
+                ),
+              ),
+              if (showClear && onClear != null) ...[
+                const SizedBox(width: 6),
+                InkWell(
+                  onTap: onClear,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: isDark ? Colors.white12 : Colors.black12,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(Icons.close, size: 10, color: isDark ? Colors.white70 : Colors.black87),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 3),
+          if (statusSubtitle != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Text(
+                statusSubtitle,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontStyle: FontStyle.italic,
+                  color: isDark ? Colors.white60 : const Color(0xFF64748B),
+                ),
+              ),
+            ),
+
+          // Explicit Indicator Badge distinguishing Total Broadband vs 1/3-Octave Single Band
+          Container(
+            margin: const EdgeInsets.only(top: 2, bottom: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+            decoration: BoxDecoration(
+              color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(3),
+            ),
+            child: Text(
+              isBroadbandHover
+                  ? 'TOTAL BROADBAND'
+                  : (inspectIndex < frequencies.length
+                      ? '1/3-OCTAVE BAND (${frequencies[inspectIndex]} Hz)'
+                      : '1/3-OCTAVE BAND'),
+              style: TextStyle(
+                fontSize: 8.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.4,
+                color: isDark ? Colors.white70 : const Color(0xFF475569),
+              ),
+            ),
+          ),
+
+          if (isBroadbandHover) ...[
+            // Always display all 3 Broadband Totals (Z, C, A) regardless of band filter checkboxes
+            if (activeMode == OctavePlotMode.liveSingle) ...[
+              _buildCursorRow(
+                label: _liveBarIsLeq ? 'Total LZeq,t' : 'Total LZ$_timeSuffix',
+                val: _liveBarIsLeq ? (widget.data.lzf > 0 ? widget.data.lzf : lzfTotal) : lzfTotal,
+                color: _resolveColor('Z'),
+                isHighlighted: inspectIndex == -3,
+              ),
+              _buildCursorRow(
+                label: _liveBarIsLeq ? 'Total LCeq,t' : 'Total LC$_timeSuffix',
+                val: _liveBarIsLeq ? (widget.data.lcf > 0 ? widget.data.lcf : lcfTotal) : lcfTotal,
+                color: _resolveColor('C'),
+                isHighlighted: inspectIndex == -2,
+              ),
+              _buildCursorRow(
+                label: _liveBarIsLeq ? 'Total LAeq,t' : 'Total LA$_timeSuffix',
+                val: _liveBarIsLeq ? (widget.data.laeqShort > 0 ? widget.data.laeqShort : lafTotal) : lafTotal,
+                color: _resolveColor('A'),
+                isHighlighted: inspectIndex == -1,
+              ),
+            ] else ...[
+              _buildCursorRow(
+                label: 'Total LZeq',
+                val: lzeqTotal,
+                color: _resolveColor('Z'),
+                isHighlighted: inspectIndex == -3,
+              ),
+              _buildCursorRow(
+                label: 'Total LCeq',
+                val: lceqTotal,
+                color: _resolveColor('C'),
+                isHighlighted: inspectIndex == -2,
+                statusText: (lceqTotal <= 0) ? '--- (Disabled)' : null,
+              ),
+              _buildCursorRow(
+                label: 'Total LAeq',
+                val: laeqTotal,
+                color: _resolveColor('A'),
+                isHighlighted: inspectIndex == -1,
+              ),
+            ],
+          ] else if (inspectIndex < frequencies.length) ...[
+            if (activeMode == OctavePlotMode.liveSingle) ...[
+              if (_liveBarIsLeq) ...[
+                if (_weightZ)
+                  _buildCursorRow(
+                    label: 'Band LZeq,t',
+                    val: shortLeqZ[inspectIndex],
+                    color: _resolveBarColor('Z'),
+                    isHighlighted: false,
+                  ),
+                if (_weightC)
+                  _buildCursorRow(
+                    label: 'Band LCeq,t',
+                    val: shortLeqC[inspectIndex],
+                    color: _resolveBarColor('C'),
+                    isHighlighted: false,
+                  ),
+                if (_weightA)
+                  _buildCursorRow(
+                    label: 'Band LAeq,t',
+                    val: shortLeqA[inspectIndex],
+                    color: _resolveBarColor('A'),
+                    isHighlighted: false,
+                  ),
+              ] else ...[
+                if (_weightZ)
+                  _buildCursorRow(
+                    label: 'Band LZ$_timeSuffix',
+                    val: instZ[inspectIndex],
+                    color: _resolveBarColor('Z'),
+                    isHighlighted: false,
+                  ),
+                if (_weightC)
+                  _buildCursorRow(
+                    label: 'Band LC$_timeSuffix',
+                    val: instC[inspectIndex],
+                    color: _resolveBarColor('C'),
+                    isHighlighted: false,
+                  ),
+                if (_weightA)
+                  _buildCursorRow(
+                    label: 'Band LA$_timeSuffix',
+                    val: instA[inspectIndex],
+                    color: _resolveBarColor('A'),
+                    isHighlighted: false,
+                  ),
+              ],
+              if (_liveCapLZeq)
+                _buildCursorRow(
+                  label: 'Band LZeq (Cap)',
+                  val: shortLeqZ[inspectIndex],
+                  color: _resolveCapColor('Z', isDark),
+                  isHighlighted: false,
+                ),
+              if (_liveCapLCeq)
+                _buildCursorRow(
+                  label: 'Band LCeq (Cap)',
+                  val: shortLeqC[inspectIndex],
+                  color: _resolveCapColor('C', isDark),
+                  isHighlighted: false,
+                ),
+              if (_liveCapLAeq)
+                _buildCursorRow(
+                  label: 'Band LAeq (Cap)',
+                  val: shortLeqA[inspectIndex],
+                  color: _resolveCapColor('A', isDark),
+                  isHighlighted: false,
+                ),
+              if (_liveCapLZF)
+                _buildCursorRow(
+                  label: 'Band LZ$_timeSuffix (Cap)',
+                  val: instZ[inspectIndex],
+                  color: _resolveCapColor('Z', isDark),
+                  isHighlighted: false,
+                ),
+              if (_liveCapLCF)
+                _buildCursorRow(
+                  label: 'Band LC$_timeSuffix (Cap)',
+                  val: instC[inspectIndex],
+                  color: _resolveCapColor('C', isDark),
+                  isHighlighted: false,
+                ),
+              if (_liveCapLAF)
+                _buildCursorRow(
+                  label: 'Band LA$_timeSuffix (Cap)',
+                  val: instA[inspectIndex],
+                  color: _resolveCapColor('A', isDark),
+                  isHighlighted: false,
+                ),
+            ] else ...[
+              if (_barStyle == OctaveBarStyle.grouped) ...[
+                _buildCursorRow(
+                  label: 'Band LZeq',
+                  val: cumulLeqZ[inspectIndex],
+                  color: _resolveColor('Z'),
+                  isHighlighted: _hoveredSubBand == 'Z',
+                ),
+                _buildCursorRow(
+                  label: 'Band LCeq',
+                  val: cumulLeqC[inspectIndex],
+                  color: _resolveColor('C'),
+                  isHighlighted: _hoveredSubBand == 'C',
+                  statusText: (cumulLeqC[inspectIndex] <= 0 && activeMode == OctavePlotMode.savedTriple) ? '--- (Disabled)' : null,
+                ),
+                _buildCursorRow(
+                  label: 'Band LAeq',
+                  val: cumulLeqA[inspectIndex],
+                  color: _resolveColor('A'),
+                  isHighlighted: _hoveredSubBand == 'A',
+                ),
+              ] else ...[
+                if (_weightZ)
+                  _buildCursorRow(
+                    label: 'Band LZeq',
+                    val: cumulLeqZ[inspectIndex],
+                    color: _resolveColor('Z'),
+                    isHighlighted: _hoveredSubBand == 'Z',
+                  ),
+                if (_weightC)
+                  _buildCursorRow(
+                    label: 'Band LCeq',
+                    val: cumulLeqC[inspectIndex],
+                    color: _resolveColor('C'),
+                    isHighlighted: _hoveredSubBand == 'C',
+                    statusText: (cumulLeqC[inspectIndex] <= 0 && activeMode == OctavePlotMode.savedTriple) ? '--- (Disabled)' : null,
+                  ),
+                if (_weightA)
+                  _buildCursorRow(
+                    label: 'Band LAeq',
+                    val: cumulLeqA[inspectIndex],
+                    color: _resolveColor('A'),
+                    isHighlighted: _hoveredSubBand == 'A',
+                  ),
+              ],
+            ],
+            if (activeMode != OctavePlotMode.liveSingle && _measShowL10)
+              _buildCursorRow(label: 'Band L${_percentileWeighting}10', val: spectrumL10[inspectIndex], color: _resolveColor('L10'), isHighlighted: false),
+            if (activeMode != OctavePlotMode.liveSingle && _measShowL50)
+              _buildCursorRow(label: 'Band L${_percentileWeighting}50', val: spectrumL50[inspectIndex], color: _resolveColor('L50'), isHighlighted: false),
+            if (activeMode != OctavePlotMode.liveSingle && _measShowL90)
+              _buildCursorRow(label: 'Band L${_percentileWeighting}90', val: spectrumL90[inspectIndex], color: _resolveColor('L90'), isHighlighted: false),
+            if (activeMode != OctavePlotMode.liveSingle) ...[
+              if (_liveCapLZeq)
+                _buildCursorRow(
+                  label: 'Band LZeq (Cap)',
+                  val: shortLeqZ[inspectIndex],
+                  color: _resolveCapColor('Z', isDark),
+                  isHighlighted: false,
+                ),
+              if (_liveCapLCeq)
+                _buildCursorRow(
+                  label: 'Band LCeq (Cap)',
+                  val: shortLeqC[inspectIndex],
+                  color: _resolveCapColor('C', isDark),
+                  isHighlighted: false,
+                ),
+              if (_liveCapLAeq)
+                _buildCursorRow(
+                  label: 'Band LAeq (Cap)',
+                  val: shortLeqA[inspectIndex],
+                  color: _resolveCapColor('A', isDark),
+                  isHighlighted: false,
+                ),
+              if (_liveCapLZF)
+                _buildCursorRow(
+                  label: 'Band LZ$_timeSuffix (Cap)',
+                  val: instZ[inspectIndex],
+                  color: _resolveCapColor('Z', isDark),
+                  isHighlighted: false,
+                ),
+              if (_liveCapLCF)
+                _buildCursorRow(
+                  label: 'Band LC$_timeSuffix (Cap)',
+                  val: instC[inspectIndex],
+                  color: _resolveCapColor('C', isDark),
+                  isHighlighted: false,
+                ),
+              if (_liveCapLAF)
+                _buildCursorRow(
+                  label: 'Band LA$_timeSuffix (Cap)',
+                  val: instA[inspectIndex],
+                  color: _resolveCapColor('A', isDark),
+                  isHighlighted: false,
+                ),
+            ],
+          ],
+
+          // Tone details box
+          if (appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection) ...[
+            Builder(
+              builder: (context) {
+                if (inspectIndex == null || inspectIndex < 0 || inspectIndex >= frequencies.length) {
+                  return const SizedBox.shrink();
+                }
+                final tonalRes = tonalResult ?? appState.currentTonalResult;
+                final inspectedHz = TonalFrequencies.parseLabelToHz(frequencies[inspectIndex]);
+                final matchedTone = tonalRes?.detections.cast<TonalDetectionFeature?>().firstWhere(
+                  (d) => d?.primaryHz == inspectedHz,
+                  orElse: () => null,
+                );
+                if (matchedTone != null) {
+                  final lGap = matchedTone.leftGapDb;
+                  final rGap = matchedTone.rightGapDb;
+                  return Container(
+                    margin: const EdgeInsets.only(top: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.purple.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: Colors.purpleAccent, width: 0.8),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.music_note, size: 10, color: Colors.purpleAccent),
+                            const SizedBox(width: 3),
+                            Text(
+                              'Tone: ${matchedTone.primaryLevelDb.toStringAsFixed(1)} dB',
+                              style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Colors.purpleAccent),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          'Gap L: ${lGap != null ? "+${lGap.toStringAsFixed(1)}" : "---"} dB | R: ${rGap != null ? "+${rGap.toStringAsFixed(1)}" : "---"} dB',
+                          style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: isDark ? Colors.white70 : const Color(0xFF334155)),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                return const SizedBox.shrink();
+              },
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -2608,7 +3424,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
     return Row(
       children: [
         SizedBox(
-          width: 22,
+          width: 24,
           child: Text(
             label,
             textAlign: TextAlign.end,
@@ -2619,7 +3435,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
             ),
           ),
         ),
-        const SizedBox(width: 6),
+        const SizedBox(width: 4),
         Expanded(
           child: Container(
             height: 0.8,
@@ -2855,6 +3671,1222 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
   }
 
   // ---------------------------------------------------------------------------
+  // TONAL DETECTION SETTINGS BAR & DETAILS CARD
+  // ---------------------------------------------------------------------------
+  Widget _buildTonalDetectionSettingsBar(BuildContext context, AppState appState, bool isDark) {
+    final config = appState.tonalConfig;
+    final tonalResult = appState.currentTonalResult;
+
+    final List<TonalProfileId> availableProfiles;
+    switch (config.methodId) {
+      case TonalMethodId.ceaExtendedIso:
+        availableProfiles = [
+          TonalProfileId.ceaBalancedLf,
+          TonalProfileId.ceaCirrusBenchmarkedLf,
+          TonalProfileId.ceaSensitiveLf,
+          TonalProfileId.ceaHighSelectivityLf,
+          TonalProfileId.ceaCustom,
+        ];
+        break;
+      case TonalMethodId.isoAnnexK:
+      case TonalMethodId.enhancedIsoCirrus:
+      case TonalMethodId.bs4142AnnexC:
+      case TonalMethodId.frenchMarkedTonality:
+        availableProfiles = [
+          TonalProfileId.referencePreset,
+          TonalProfileId.customRules,
+        ];
+        break;
+    }
+
+    final availableSources = <String>[];
+    if (config.allowWeightZ) {
+      availableSources.addAll(['LZeq (1s)', 'LZF (250ms)', 'LZeq (Total)']);
+    }
+    if (config.allowWeightC) {
+      availableSources.addAll(['LCeq (1s)', 'LCF (250ms)', 'LCeq (Total)']);
+    }
+    if (config.allowWeightA) {
+      availableSources.addAll(['LAeq (1s)', 'LAF (250ms)', 'LAeq (Total)']);
+    }
+    if (availableSources.isEmpty) {
+      availableSources.addAll(['LZeq (1s)', 'LZF (250ms)', 'LZeq (Total)']);
+    }
+    final defaultSource = (appState.activeSavedMeasurement != null || _manualPlotMode == OctavePlotMode.savedTriple)
+        ? 'LZeq (Total)'
+        : 'LZeq (1s)';
+    final currentSource = availableSources.contains(appState.tonalSpectrumSource)
+        ? appState.tonalSpectrumSource
+        : defaultSource;
+
+    final hasDetections = tonalResult != null && tonalResult.hasDetections;
+    final detCount = tonalResult?.detections.length ?? 0;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E1B4B).withValues(alpha: 0.35) : const Color(0xFFEEF2FF),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: isDark ? const Color(0xFF6366F1).withValues(alpha: 0.3) : const Color(0xFFC7D2FE),
+        ),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.graphic_eq, size: 16, color: isDark ? const Color(0xFFA5B4FC) : const Color(0xFF4F46E5)),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Method:',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: HbkgColors.adaptiveTextPrimary(context)),
+                  ),
+                  const SizedBox(width: 6),
+                  DropdownButton<TonalMethodId>(
+                    value: config.methodId,
+                    isDense: true,
+                    underline: const SizedBox(),
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: HbkgColors.adaptiveTextPrimary(context)),
+                    items: TonalMethodId.values.map((m) {
+                      return DropdownMenuItem(
+                        value: m,
+                        child: Text(m.displayName, style: const TextStyle(fontSize: 11)),
+                      );
+                    }).toList(),
+                    onChanged: (m) {
+                      if (m != null) {
+                        appState.setTonalMethod(m);
+                      }
+                    },
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Profile:',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: HbkgColors.adaptiveTextPrimary(context)),
+                  ),
+                  const SizedBox(width: 6),
+                  DropdownButton<TonalProfileId>(
+                    value: availableProfiles.contains(config.profileId) ? config.profileId : availableProfiles.first,
+                    isDense: true,
+                    underline: const SizedBox(),
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: HbkgColors.adaptiveTextPrimary(context)),
+                    items: availableProfiles.map((p) {
+                      return DropdownMenuItem(
+                        value: p,
+                        child: Text(p.displayName, style: const TextStyle(fontSize: 11)),
+                      );
+                    }).toList(),
+                    onChanged: (p) {
+                      if (p != null) {
+                        appState.setTonalProfile(p);
+                      }
+                    },
+                  ),
+                ],
+              ),
+              // Option buttons for Tone Detection Input Spectrum Source
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Input Spectrum:',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: HbkgColors.adaptiveTextPrimary(context)),
+                  ),
+                  const SizedBox(width: 6),
+                  Wrap(
+                    spacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: availableSources.map((src) {
+                      final isSelected = currentSource == src;
+                      return InkWell(
+                        onTap: () => appState.setTonalSpectrumSource(src),
+                        borderRadius: BorderRadius.circular(4),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? (isDark ? const Color(0xFF6366F1).withValues(alpha: 0.35) : const Color(0xFF4F46E5).withValues(alpha: 0.15))
+                                : (isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04)),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: isSelected ? const Color(0xFF6366F1) : (isDark ? Colors.white24 : Colors.black12),
+                              width: isSelected ? 1.2 : 0.8,
+                            ),
+                          ),
+                          child: Text(
+                            src,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                              color: isSelected
+                                  ? (isDark ? const Color(0xFFA5B4FC) : const Color(0xFF4F46E5))
+                                  : (isDark ? Colors.white70 : Colors.black87),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasDetections) ...[
+                for (int i = 0; i < tonalResult.detections.length; i++) ...[
+                  Builder(
+                    builder: (context) {
+                      final det = tonalResult.detections[i];
+                      final isSelected = det.primaryHz == tonalResult.primaryDetection?.primaryHz ||
+                          appState.pinnedTonalBandHz == det.primaryHz;
+                      final lGap = det.leftGapDb;
+                      final rGap = det.rightGapDb;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: InkWell(
+                          onTap: () => appState.setPinnedTonalBandHz(det.primaryHz),
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? (isDark ? const Color(0xFF4338CA).withValues(alpha: 0.5) : const Color(0xFFE0E7FF))
+                                  : (isDark ? const Color(0xFF065F46).withValues(alpha: 0.35) : const Color(0xFFD1FAE5)),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: isSelected
+                                    ? const Color(0xFF818CF8)
+                                    : (isDark ? const Color(0xFF10B981) : const Color(0xFF059669)),
+                                width: isSelected ? 1.4 : 1.0,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.music_note,
+                                  size: 13,
+                                  color: isSelected
+                                      ? (isDark ? const Color(0xFFA5B4FC) : const Color(0xFF4F46E5))
+                                      : (isDark ? const Color(0xFF34D399) : const Color(0xFF047857)),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Tone ${i + 1}: ${TonalFrequencies.formatHz(det.primaryHz)}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                  decoration: BoxDecoration(
+                                    color: isDark ? Colors.black38 : Colors.white70,
+                                    borderRadius: BorderRadius.circular(3),
+                                  ),
+                                  child: Text(
+                                    '${det.primaryLevelDb.toStringAsFixed(1)} dB',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'L: ${lGap != null ? "+${lGap.toStringAsFixed(1)}" : "---"} dB',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDark ? Colors.white70 : const Color(0xFF334155),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '|',
+                                  style: TextStyle(fontSize: 9, color: isDark ? Colors.white24 : Colors.black26),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'R: ${rGap != null ? "+${rGap.toStringAsFixed(1)}" : "---"} dB',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDark ? Colors.white70 : const Color(0xFF334155),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ] else ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: isDark ? Colors.white24 : Colors.black12,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.info_outline,
+                        size: 13,
+                        color: isDark ? Colors.white54 : Colors.black45,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'No Tones',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? Colors.white70 : Colors.black54,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(width: 8),
+              if (detCount > 1) ...[
+                IconButton(
+                  icon: const Icon(Icons.skip_previous, size: 16),
+                  tooltip: 'Previous Tone',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                  onPressed: () {
+                    final dets = tonalResult!.detections;
+                    final curHz = tonalResult.primaryDetection?.primaryHz;
+                    int idx = dets.indexWhere((d) => d.primaryHz == curHz);
+                    idx = (idx <= 0) ? dets.length - 1 : idx - 1;
+                    appState.setPinnedTonalBandHz(dets[idx].primaryHz);
+                  },
+                ),
+                IconButton(
+                  icon: const Icon(Icons.skip_next, size: 16),
+                  tooltip: 'Next Tone',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                  onPressed: () {
+                    final dets = tonalResult!.detections;
+                    final curHz = tonalResult.primaryDetection?.primaryHz;
+                    int idx = dets.indexWhere((d) => d.primaryHz == curHz);
+                    idx = (idx >= dets.length - 1) ? 0 : idx + 1;
+                    appState.setPinnedTonalBandHz(dets[idx].primaryHz);
+                  },
+                ),
+                if (appState.pinnedTonalBandHz != null)
+                  IconButton(
+                    icon: const Icon(Icons.push_pin, size: 14, color: Colors.amberAccent),
+                    tooltip: 'Unpin Focus',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                    onPressed: () => appState.setPinnedTonalBandHz(null),
+                  ),
+                const SizedBox(width: 4),
+              ],
+              OutlinedButton.icon(
+                icon: const Icon(Icons.tune, size: 13),
+                label: Text(
+                  config.isCustomized ? 'Rules (Modified)' : 'Rules',
+                  style: const TextStyle(fontSize: 10.5),
+                ),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                ),
+                onPressed: () => displayCustomRulesDialog(context, appState),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTonalDetectionDetailsCard({
+    required BuildContext context,
+    required TonalAnalysisResult tonalResult,
+    required AppState appState,
+    required bool isDark,
+    required Color accent,
+  }) {
+    final det = tonalResult.primaryDetection;
+    final detections = tonalResult.detections;
+    final hasDetections = tonalResult.hasDetections;
+
+    return Card(
+      elevation: 1,
+      child: Padding(
+        padding: const EdgeInsets.all(12.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.graphic_eq,
+                      size: 18,
+                      color: isDark ? const Color(0xFFA5B4FC) : const Color(0xFF4F46E5),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Tonal Detection Analysis',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: HbkgColors.adaptiveTextPrimary(context),
+                      ),
+                    ),
+                  ],
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: hasDetections
+                        ? (isDark ? const Color(0xFF065F46) : const Color(0xFFD1FAE5))
+                        : (isDark ? Colors.white10 : const Color(0xFFF1F5F9)),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: hasDetections
+                          ? (isDark ? const Color(0xFF10B981) : const Color(0xFF059669))
+                          : (isDark ? Colors.white24 : Colors.black12),
+                    ),
+                  ),
+                  child: Text(
+                    hasDetections ? 'DETECTED (${detections.length} Tone${detections.length > 1 ? "s" : ""})' : 'NO TONE DETECTED',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: hasDetections
+                          ? (isDark ? const Color(0xFF34D399) : const Color(0xFF047857))
+                          : (isDark ? Colors.white70 : Colors.black54),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${tonalResult.methodId.displayName} • ${tonalResult.profileLabel} • LIVE · preliminary (Z-weighted 1/3-octave)',
+              style: TextStyle(
+                fontSize: 10.5,
+                color: HbkgColors.adaptiveTextSecondary(context),
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (hasDetections && det != null) ...[
+              if (detections.length > 1) ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: detections.map((d) {
+                    final isSelected = d.primaryHz == det.primaryHz;
+                    return InkWell(
+                      onTap: () => appState.setPinnedTonalBandHz(d.primaryHz),
+                      borderRadius: BorderRadius.circular(4),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? (isDark ? const Color(0xFF4338CA) : const Color(0xFFE0E7FF))
+                              : (isDark ? Colors.white10 : const Color(0xFFF1F5F9)),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                            color: isSelected ? const Color(0xFF6366F1) : Colors.transparent,
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Text(
+                          '${TonalFrequencies.formatHz(d.primaryHz)} (+${d.marginDb.toStringAsFixed(1)} dB)',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                            color: isSelected
+                                ? (isDark ? Colors.white : const Color(0xFF3730A3))
+                                : HbkgColors.adaptiveTextPrimary(context),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+              ],
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: isDark ? Colors.white10 : const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _buildTonalMetricCell(
+                          label: 'Primary Centre Freq',
+                          value: TonalFrequencies.formatHz(det.primaryHz),
+                          sub: det.isPairedPeak ? 'Paired with ${TonalFrequencies.formatHz(det.supportingHz!)}' : 'Single band peak',
+                          context: context,
+                        ),
+                        _buildTonalMetricCell(
+                          label: 'Band Level',
+                          value: '${det.primaryLevelDb.toStringAsFixed(1)} dB',
+                          sub: det.isPairedPeak && det.supportingLevelDb != null
+                              ? 'Pair: ${det.supportingLevelDb!.toStringAsFixed(1)} dB'
+                              : 'Measured Z-weighted',
+                          context: context,
+                        ),
+                        _buildTonalMetricCell(
+                          label: 'Applicable Threshold',
+                          value: '${det.thresholdDb.toStringAsFixed(1)} dB',
+                          sub: 'Required gap',
+                          context: context,
+                        ),
+                        _buildTonalMetricCell(
+                          label: 'Limiting Margin',
+                          value: '+${det.marginDb.toStringAsFixed(1)} dB',
+                          sub: 'Min gap: ${det.minGapDb.toStringAsFixed(1)} dB',
+                          valueColor: isDark ? const Color(0xFF34D399) : const Color(0xFF059669),
+                          context: context,
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Lower Neighbour(s): ${det.lowerNeighborHz.map((h) => TonalFrequencies.formatHz(h)).join(", ")} (${det.lowerNeighborLevels.map((l) => l.toStringAsFixed(1) + " dB").join(", ")})',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            'Upper Neighbour(s): ${det.upperNeighborHz.map((h) => TonalFrequencies.formatHz(h)).join(", ")} (${det.upperNeighborLevels.map((l) => l.toStringAsFixed(1) + " dB").join(", ")})',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'dB Gaps vs Neighbours: ${det.gapsDb.map((g) => "+" + g.toStringAsFixed(1) + " dB").join("  |  ")} ${det.specialRule != null ? "• " + det.specialRule! : ""}',
+                        style: TextStyle(fontSize: 10.5, color: HbkgColors.adaptiveTextSecondary(context)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ] else ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white.withValues(alpha: 0.02) : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: isDark ? Colors.white10 : const Color(0xFFE2E8F0)),
+                ),
+                child: Text(
+                  'No tonal peaks detected across ${tonalResult.assessedCount} assessable 1/3-octave bands. Levels do not exceed ${tonalResult.profileLabel} thresholds.',
+                  style: TextStyle(fontSize: 11, color: HbkgColors.adaptiveTextSecondary(context)),
+                ),
+              ),
+            ],
+            if (tonalResult.warnings.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              ...tonalResult.warnings.map((w) {
+                return Container(
+                  margin: const EdgeInsets.only(top: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: Colors.amber.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.warning_amber_rounded, size: 14, color: Colors.amber),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          w,
+                          style: const TextStyle(fontSize: 10.5, color: Colors.amber),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTonalMetricCell({
+    required String label,
+    required String value,
+    required String sub,
+    required BuildContext context,
+    Color? valueColor,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(fontSize: 10, color: HbkgColors.adaptiveTextSecondary(context)),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.bold,
+            color: valueColor ?? HbkgColors.adaptiveTextPrimary(context),
+          ),
+        ),
+        Text(
+          sub,
+          style: TextStyle(fontSize: 9.5, color: HbkgColors.adaptiveTextSecondary(context)),
+        ),
+      ],
+    );
+  }
+
+  static void displayCustomRulesDialog(BuildContext context, AppState appState) {
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (dialogCtx, setDialogState) {
+            final config = appState.tonalConfig;
+            final isDark = Theme.of(ctx).brightness == Brightness.dark;
+            final screenWidth = MediaQuery.of(ctx).size.width;
+            final isSmallScreen = screenWidth < 680;
+            final dialogContentWidth = isSmallScreen ? (screenWidth - 32) : 560.0;
+
+            return AlertDialog(
+              title: Row(
+                children: [
+                  const Icon(Icons.tune, color: Color(0xFF6366F1), size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Tonal Detection Rules (${config.methodId.shortName})',
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: dialogContentWidth,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Method & Profile selection row
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          const Text('Method:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                          DropdownButton<TonalMethodId>(
+                            isDense: true,
+                            value: config.methodId,
+                            underline: const SizedBox.shrink(),
+                            items: [
+                              for (final m in TonalMethodId.values)
+                                DropdownMenuItem(
+                                  value: m,
+                                  child: Text(m.shortName, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                                ),
+                            ],
+                            onChanged: (m) {
+                              if (m != null) {
+                                appState.setTonalMethod(m);
+                                setDialogState(() {});
+                              }
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          const Text('Profile:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                          DropdownButton<TonalProfileId>(
+                            isDense: true,
+                            value: config.profileId,
+                            underline: const SizedBox.shrink(),
+                            items: [
+                              if (config.methodId == TonalMethodId.ceaExtendedIso) ...[
+                                for (final p in [
+                                  TonalProfileId.ceaBalancedLf,
+                                  TonalProfileId.ceaCirrusBenchmarkedLf,
+                                  TonalProfileId.ceaSensitiveLf,
+                                  TonalProfileId.ceaHighSelectivityLf,
+                                  TonalProfileId.ceaCustom,
+                                ])
+                                  DropdownMenuItem(
+                                    value: p,
+                                    child: Text(p.displayName, style: const TextStyle(fontSize: 11)),
+                                  ),
+                              ] else ...[
+                                for (final p in [
+                                  TonalProfileId.referencePreset,
+                                  TonalProfileId.customRules,
+                                ])
+                                  DropdownMenuItem(
+                                    value: p,
+                                    child: Text(p.displayName, style: const TextStyle(fontSize: 11)),
+                                  ),
+                              ],
+                            ],
+                            onChanged: (p) {
+                              if (p != null) {
+                                appState.setTonalProfile(p);
+                                setDialogState(() {});
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Weighting Selection for Tone Detection
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.tune, size: 14, color: Color(0xFF6366F1)),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Weightings for Tone Detection Analysis:',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 11,
+                                    color: HbkgColors.adaptiveTextPrimary(context),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 12,
+                              runSpacing: 4,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Checkbox(
+                                      value: config.allowWeightZ,
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      onChanged: (val) {
+                                        if (val == false && !config.allowWeightC && !config.allowWeightA) return;
+                                        appState.updateTonalConfig(config.copyWith(allowWeightZ: val ?? true));
+                                        setDialogState(() {});
+                                      },
+                                    ),
+                                    const Text('Z (Flat / Unweighted)', style: TextStyle(fontSize: 11)),
+                                  ],
+                                ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Checkbox(
+                                      value: config.allowWeightC,
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      onChanged: (val) {
+                                        if (val == false && !config.allowWeightZ && !config.allowWeightA) return;
+                                        appState.updateTonalConfig(config.copyWith(allowWeightC: val ?? false));
+                                        setDialogState(() {});
+                                      },
+                                    ),
+                                    const Text('C-Weighting', style: TextStyle(fontSize: 11)),
+                                  ],
+                                ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Checkbox(
+                                      value: config.allowWeightA,
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      onChanged: (val) {
+                                        if (val == false && !config.allowWeightZ && !config.allowWeightC) return;
+                                        appState.updateTonalConfig(config.copyWith(allowWeightA: val ?? false));
+                                        setDialogState(() {});
+                                      },
+                                    ),
+                                    const Text('A-Weighting', style: TextStyle(fontSize: 11)),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Frequency Ranges Header
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              config.isCustomized
+                                  ? 'Custom Frequency Ranges (${config.thresholdGroups.length} Groups):'
+                                  : 'Preset Frequency Ranges (${config.thresholdGroups.length} Groups):',
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                            ),
+                          ),
+                          if (config.isCustomized) ...[
+                            TextButton.icon(
+                              icon: const Icon(Icons.add_circle_outline, size: 14),
+                              label: const Text('Add Frequency Group', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2)),
+                              onPressed: config.thresholdGroups.length < config.availableBandsForMethod.length
+                                  ? () {
+                                      appState.updateTonalConfig(config.withAddedGroup());
+                                      setDialogState(() {});
+                                    }
+                                  : null,
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+
+                      // List of Frequency Ranges (Cards with continuity guaranteed)
+                      for (int idx = 0; idx < config.thresholdGroups.length; idx++) ...[
+                        _buildCustomRangeGroupCard(
+                          context: ctx,
+                          config: config,
+                          idx: idx,
+                          group: config.thresholdGroups[idx],
+                          isLastGroup: idx == config.thresholdGroups.length - 1,
+                          isDark: isDark,
+                          appState: appState,
+                          setDialogState: setDialogState,
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+
+                      const SizedBox(height: 6),
+
+                      // Advanced switches
+                      if (config.methodId == TonalMethodId.ceaExtendedIso ||
+                          config.methodId == TonalMethodId.enhancedIsoCirrus) ...[
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Endpoint Single-Neighbour Rule', style: TextStyle(fontSize: 11.5)),
+                          subtitle: const Text(
+                            'Allow physical first/last measured spectrum bands to be screened against one neighbour',
+                            style: TextStyle(fontSize: 10),
+                          ),
+                          value: config.allowEndpointSingleNeighbor,
+                          onChanged: config.isCustomized
+                              ? (val) {
+                                  appState.updateTonalConfig(config.copyWith(allowEndpointSingleNeighbor: val));
+                                  setDialogState(() {});
+                                }
+                              : null,
+                        ),
+                      ],
+                      if (config.methodId == TonalMethodId.ceaExtendedIso) ...[
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Include Infrasound 0.8 Hz Band', style: TextStyle(fontSize: 11.5)),
+                          subtitle: const Text(
+                            'Screen the optional 0.8 Hz sub-audible infrasound band',
+                            style: TextStyle(fontSize: 10),
+                          ),
+                          value: config.includeInfrasound0p8,
+                          onChanged: config.isCustomized
+                              ? (val) {
+                                  appState.updateTonalConfig(config.copyWith(includeInfrasound0p8: val));
+                                  setDialogState(() {});
+                                }
+                              : null,
+                        ),
+                      ],
+                      if (config.methodId == TonalMethodId.enhancedIsoCirrus) ...[
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Enable Path B: Paired-Peak Detection', style: TextStyle(fontSize: 11.5)),
+                          subtitle: const Text(
+                            'Detect paired tones in adjacent 1/3-octave bands (within 3 dB)',
+                            style: TextStyle(fontSize: 10),
+                          ),
+                          value: config.enablePathB,
+                          onChanged: config.isCustomized
+                              ? (val) {
+                                  appState.updateTonalConfig(config.copyWith(enablePathB: val));
+                                  setDialogState(() {});
+                                }
+                              : null,
+                        ),
+                      ],
+
+                      const SizedBox(height: 8),
+
+                      if (!config.isCustomized) ...[
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: Colors.blueAccent.withValues(alpha: 0.3)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.lock_outline, size: 14, color: Colors.blueAccent),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  'Built-in presets are immutable standard baselines. Duplicate to Custom Rules to customize ranges and thresholds.',
+                                  style: TextStyle(fontSize: 10.5),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  textStyle: const TextStyle(fontSize: 11),
+                                ),
+                                child: const Text('Duplicate as Custom'),
+                                onPressed: () {
+                                  final customProfile = config.methodId == TonalMethodId.ceaExtendedIso
+                                      ? TonalProfileId.ceaCustom
+                                      : TonalProfileId.customRules;
+                                  appState.setTonalProfile(customProfile);
+                                  setDialogState(() {});
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ] else ...[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton.icon(
+                              icon: const Icon(Icons.restart_alt, size: 14),
+                              label: const Text('Reset to Preset Defaults', style: TextStyle(fontSize: 11)),
+                              onPressed: () {
+                                final defaultProfile = config.methodId == TonalMethodId.ceaExtendedIso
+                                    ? TonalProfileId.ceaBalancedLf
+                                    : TonalProfileId.referencePreset;
+                                appState.setTonalProfile(defaultProfile);
+                                setDialogState(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Close'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  static Widget _buildCustomRangeGroupCard({
+    required BuildContext context,
+    required TonalMethodConfig config,
+    required int idx,
+    required TonalBandGroup group,
+    required bool isLastGroup,
+    required bool isDark,
+    required AppState appState,
+    required void Function(void Function()) setDialogState,
+  }) {
+    final availableBands = config.availableBandsForMethod;
+    final startIdx = availableBands.indexWhere((f) => (f - group.startHz).abs() < 0.01);
+    final effectiveStartIdx = startIdx != -1 ? startIdx : 0;
+    final maxEndIdx = availableBands.length - 1 - (config.thresholdGroups.length - 1 - idx);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+          width: 1.0,
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header Row: Range Title + Span + Remove Button
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.indigo.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  'Range ${idx + 1}',
+                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.indigoAccent),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${TonalFrequencies.formatHz(group.startHz)} – ${TonalFrequencies.formatHz(group.endHz)} (${group.nominalBandsHz.length} ${group.nominalBandsHz.length == 1 ? "band" : "bands"})',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: HbkgColors.adaptiveTextPrimary(context),
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (config.isCustomized && config.thresholdGroups.length > 1) ...[
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, size: 16, color: Colors.redAccent),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                  tooltip: 'Remove group (merge bands with adjacent range)',
+                  onPressed: () {
+                    appState.updateTonalConfig(config.withRemovedGroup(idx));
+                    setDialogState(() {});
+                  },
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+
+          // Row 1: Start and End Frequency Bands (Continuous)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              Text(
+                'Start:',
+                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: HbkgColors.adaptiveTextSecondary(context)),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  TonalFrequencies.formatHz(group.startHz),
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                ),
+              ),
+              if (idx > 0)
+                Text(
+                  '(After Range $idx)',
+                  style: TextStyle(fontSize: 9.5, color: HbkgColors.adaptiveTextSecondary(context)),
+                ),
+              const Icon(Icons.arrow_forward, size: 12, color: Colors.grey),
+              Text(
+                'End:',
+                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: HbkgColors.adaptiveTextSecondary(context)),
+              ),
+              if (isLastGroup) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.04),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    '${TonalFrequencies.formatHz(group.endHz)} (End)',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ] else if (!config.isCustomized) ...[
+                Text(
+                  TonalFrequencies.formatHz(group.endHz),
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                ),
+              ] else ...[
+                DropdownButton<double>(
+                  isDense: true,
+                  value: group.endHz,
+                  underline: const SizedBox.shrink(),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: HbkgColors.adaptiveTextPrimary(context),
+                  ),
+                  items: [
+                    for (int bIdx = effectiveStartIdx; bIdx <= maxEndIdx; bIdx++)
+                      DropdownMenuItem<double>(
+                        value: availableBands[bIdx],
+                        child: Text(
+                          TonalFrequencies.formatHz(availableBands[bIdx]),
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                  ],
+                  onChanged: (newEnd) {
+                    if (newEnd != null) {
+                      appState.updateTonalConfig(config.withUpdatedGroupEnd(idx, newEnd));
+                      setDialogState(() {});
+                    }
+                  },
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+
+          // Row 2: Detection Threshold (dB)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              Text(
+                'Threshold: ',
+                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: HbkgColors.adaptiveTextSecondary(context)),
+              ),
+              if (config.isCustomized) ...[
+                IconButton(
+                  icon: const Icon(Icons.remove, size: 14),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                  onPressed: () {
+                    appState.updateTonalConfig(config.withUpdatedGroupThreshold(idx, group.thresholdDb - 0.5));
+                    setDialogState(() {});
+                  },
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.black26 : Colors.white,
+                    border: Border.all(color: Colors.indigoAccent.withValues(alpha: 0.5)),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    '${group.thresholdDb.toStringAsFixed(1)} dB',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.indigoAccent),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.add, size: 14),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                  onPressed: () {
+                    appState.updateTonalConfig(config.withUpdatedGroupThreshold(idx, group.thresholdDb + 0.5));
+                    setDialogState(() {});
+                  },
+                ),
+                const SizedBox(width: 4),
+                for (final quickVal in [5.0, 8.0, 10.0, 15.0, 20.0])
+                  InkWell(
+                    onTap: () {
+                      appState.updateTonalConfig(config.withUpdatedGroupThreshold(idx, quickVal));
+                      setDialogState(() {});
+                    },
+                    borderRadius: BorderRadius.circular(3),
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: (group.thresholdDb - quickVal).abs() < 0.1
+                            ? Colors.indigoAccent
+                            : (isDark ? Colors.white12 : Colors.black.withValues(alpha: 0.06)),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                      child: Text(
+                        '${quickVal.toInt()}dB',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                          color: (group.thresholdDb - quickVal).abs() < 0.1
+                              ? Colors.white
+                              : HbkgColors.adaptiveTextPrimary(context),
+                        ),
+                      ),
+                    ),
+                  ),
+              ] else ...[
+                Text(
+                  '${group.thresholdDb.toStringAsFixed(1)} dB',
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // REQUIREMENT 1 & 10: PROVENANCE & WEIGHTING DERIVATION BANNER
   // ---------------------------------------------------------------------------
   Widget _buildProvenanceInfoBanner(
@@ -3007,7 +5039,8 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           const Text(
                             'ISO Noise Rating (NR): ',
@@ -3325,6 +5358,7 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
   // REQUIREMENT 9: COLOR CUSTOMIZATION DIALOG (COLORFUL VS GRADIENT + TYPABLE HEX)
   // ---------------------------------------------------------------------------
   void _showColorCustomizationDialog(BuildContext context) {
+    final appState = Provider.of<AppState>(context, listen: false);
     showDialog(
       context: context,
       builder: (ctx) {
@@ -3347,6 +5381,45 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      // Readout Layout toggle: 2 Columns vs 2 Rows (Prevents Chart Height Jumping)
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Info Readout Layout:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                            SegmentedButton<FrequencyTonalCardLayout>(
+                              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                              segments: const [
+                                ButtonSegment(
+                                  value: FrequencyTonalCardLayout.twoColumn,
+                                  label: Text('2 Columns'),
+                                  icon: Icon(Icons.view_column_outlined, size: 14),
+                                ),
+                                ButtonSegment(
+                                  value: FrequencyTonalCardLayout.twoRow,
+                                  label: Text('2 Rows'),
+                                  icon: Icon(Icons.view_agenda_outlined, size: 14),
+                                ),
+                              ],
+                              selected: {appState.frequencyTonalCardLayout},
+                              onSelectionChanged: (set) {
+                                if (set.isNotEmpty) {
+                                  appState.setFrequencyTonalCardLayout(set.first);
+                                  setDialogState(() {});
+                                  setState(() {});
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
                       // Palette mode toggle: Colorful vs Gradient
                       Container(
                         padding: const EdgeInsets.all(10),
@@ -3379,11 +5452,11 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
 
                       if (_colorMode == OctaveColorMode.colorful) ...[
                         _buildColorSection(
-                          title: 'A-Weighting (LAF / LAeq)',
-                          currentColor: _colorA,
+                          title: 'Z-Weighting (LZF / LZeq)',
+                          currentColor: _colorZ,
                           onColorChanged: (c) {
-                            setDialogState(() => _colorA = c);
-                            setState(() => _colorA = c);
+                            setDialogState(() => _colorZ = c);
+                            setState(() => _colorZ = c);
                           },
                         ),
                         const SizedBox(height: 12),
@@ -3397,11 +5470,11 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                         ),
                         const SizedBox(height: 12),
                         _buildColorSection(
-                          title: 'Z-Weighting (LZF / LZeq)',
-                          currentColor: _colorZ,
+                          title: 'A-Weighting (LAF / LAeq)',
+                          currentColor: _colorA,
                           onColorChanged: (c) {
-                            setDialogState(() => _colorZ = c);
-                            setState(() => _colorZ = c);
+                            setDialogState(() => _colorA = c);
+                            setState(() => _colorA = c);
                           },
                         ),
                         const SizedBox(height: 12),
@@ -3443,10 +5516,10 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                       ] else ...[
                         _buildColorSection(
                           title: 'Primary Monochromatic Gradient Base Hue',
-                          currentColor: _colorA,
+                          currentColor: _colorZ,
                           onColorChanged: (c) {
-                            setDialogState(() => _colorA = c);
-                            setState(() => _colorA = c);
+                            setDialogState(() => _colorZ = c);
+                            setState(() => _colorZ = c);
                           },
                         ),
                         const SizedBox(height: 8),
@@ -3463,9 +5536,9 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                 TextButton(
                   onPressed: () {
                     setDialogState(() {
-                      _colorA = const Color(0xFF2563EB);
+                      _colorZ = const Color(0xFF2563EB);
                       _colorC = const Color(0xFF16A34A);
-                      _colorZ = const Color(0xFFDC2626);
+                      _colorA = const Color(0xFFDC2626);
                       _colorCap = const Color(0xFFCBD5E1);
                       _colorL10 = const Color(0xFFF59E0B);
                       _colorL50 = const Color(0xFFA855F7);
@@ -3473,9 +5546,9 @@ class _OctaveAnalysisReportWidgetState extends State<OctaveAnalysisReportWidget>
                       _colorMode = OctaveColorMode.colorful;
                     });
                     setState(() {
-                      _colorA = const Color(0xFF2563EB);
+                      _colorZ = const Color(0xFF2563EB);
                       _colorC = const Color(0xFF16A34A);
-                      _colorZ = const Color(0xFFDC2626);
+                      _colorA = const Color(0xFFDC2626);
                       _colorCap = const Color(0xFFCBD5E1);
                       _colorL10 = const Color(0xFFF59E0B);
                       _colorL50 = const Color(0xFFA855F7);
@@ -4084,7 +6157,7 @@ class _OctaveLineChartPainter extends CustomPainter {
       for (int i = 0; i < count; i++) {
         if (i < s.values.length) {
           final val = s.values[i];
-          if (val > 0) {
+          if (val > minDb) {
             points.add(Offset(getX(i), getY(val)));
           }
         }

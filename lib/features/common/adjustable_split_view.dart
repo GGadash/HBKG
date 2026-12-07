@@ -67,7 +67,7 @@ class _AdjustableSplitViewState extends State<AdjustableSplitView> {
                 onVerticalDragUpdate: (details) {
                   setState(() {
                     final newRatio = _ratio + (details.delta.dy / availableHeight);
-                    _ratio = _snapRatio(newRatio.clamp(widget.minRatio, widget.maxRatio));
+                    _ratio = newRatio.clamp(widget.minRatio, widget.maxRatio);
                   });
                 },
                 onDoubleTap: () => setState(() => _ratio = widget.initialRatio),
@@ -86,7 +86,7 @@ class _AdjustableSplitViewState extends State<AdjustableSplitView> {
                             color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
                           ),
                           Tooltip(
-                            message: 'Drag to adjust section heights (Double-tap to reset)',
+                            message: 'Drag to adjust section heights',
                             child: Container(
                               width: 48,
                               height: 18,
@@ -109,6 +109,42 @@ class _AdjustableSplitViewState extends State<AdjustableSplitView> {
                                 Icons.drag_handle,
                                 size: 14,
                                 color: accent,
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            right: 8,
+                            child: Tooltip(
+                              message: 'Reset split to default',
+                              child: InkWell(
+                                onTap: () => setState(() => _ratio = widget.initialRatio),
+                                borderRadius: BorderRadius.circular(10),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: isDark ? const Color(0xFF1E242F) : Colors.white,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: isDark ? Colors.white24 : Colors.black12,
+                                      width: 1,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.restart_alt, size: 11, color: isDark ? Colors.white70 : Colors.black87),
+                                      const SizedBox(width: 2),
+                                      Text(
+                                        'Reset',
+                                        style: TextStyle(
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.bold,
+                                          color: isDark ? Colors.white70 : Colors.black87,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -160,7 +196,7 @@ class _AdjustableSplitViewState extends State<AdjustableSplitView> {
               onHorizontalDragUpdate: (details) {
                 setState(() {
                   final newRatio = _ratio + (details.delta.dx / availableWidth);
-                  _ratio = _snapRatio(newRatio.clamp(widget.minRatio, widget.maxRatio));
+                  _ratio = newRatio.clamp(widget.minRatio, widget.maxRatio);
                 });
               },
               onDoubleTap: () => setState(() => _ratio = widget.initialRatio),
@@ -180,7 +216,7 @@ class _AdjustableSplitViewState extends State<AdjustableSplitView> {
                         ),
                         // Pill drag handle button
                         Tooltip(
-                          message: 'Drag to adjust section sizes (Double-click to reset)',
+                          message: 'Drag to adjust section sizes',
                           child: Container(
                             width: 15,
                             height: 42,
@@ -220,14 +256,5 @@ class _AdjustableSplitViewState extends State<AdjustableSplitView> {
         );
       },
     );
-  }
-
-  double _snapRatio(double val) {
-    for (final snap in [0.25, 0.50, 0.75]) {
-      if ((val - snap).abs() < 0.025) {
-        return snap;
-      }
-    }
-    return val;
   }
 }

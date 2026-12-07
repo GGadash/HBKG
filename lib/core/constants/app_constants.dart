@@ -48,9 +48,24 @@ enum SafetyLevel {
 }
 
 enum DemoProfile {
-  smooth,
-  realistic,
+  /// Audio Playback Simulation: stream synthesized spectrum modeled after pre-recorded audio files
+  audioPlayback,
+
+  /// First & Default: Event-based / Transient impulsive setting
   eventBased,
+
+  /// Second: Realistic environmental profile with organic micro-randomness
+  realistic,
+
+  /// Synthesized Noise Profiles:
+  brownNoise,
+  greyNoise,
+  pinkNoise,
+  blueNoise,
+  whiteNoise,
+
+  /// Legacy alias for smooth pink noise
+  smooth,
 }
 
 enum FrequencyMode {

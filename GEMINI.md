@@ -6,13 +6,13 @@
 In frequency analysis, the Z, C and A values shall be read directly from the SLM. They shall not be calculated or derived from another weighting.
 If any value must be calculated or derived, such as obtaining C or A from Z (e.g. if the instrument profile only streams Z-weighted spectrum in a particular mode), clearly identify it as a calculated/derived value. Show this information visibly somewhere on the screen, such as in an information section / banner at the bottom.
 
-### 2. Clearly Distinguish Different Leq and L values
-Always clearly distinguish between:
-* **Aggregated/cumulative Leq**: Leq over the whole measurement, such as $L_{\text{Aeq}}$, $L_{\text{Ceq}}$ and $L_{\text{Zeq}}$.
-* **Current/short-term Leq**: the current short-time-period Leq, such as $L_{\text{Aeq},t}$, $L_{\text{Ceq},t}$ and $L_{\text{Zeq},t}$. This may be approximately 125 ms or another interval provided by the SLM. Check the SLM documentation and use the actual value provided by the instrument. These are not cumulative values.
-* **Instantaneous L values**: such as $L_{\text{AF}}$, $L_{\text{CF}}$, $L_{\text{ZF}}$, $L_{\text{AS}}$, $L_{\text{CS}}$, $L_{\text{ZS}}$, $L_{\text{AI}}$, $L_{\text{CI}}$, $L_{\text{ZI}}$.
+### 2. Clearly Distinguish Different Leq, L and Peak Values (Knowledge Base Reference)
+Always consult the master metrology reference in [docs/ACOUSTIC_PARAMETERS_AND_SLM_KNOWLEDGE_BASE.md](docs/ACOUSTIC_PARAMETERS_AND_SLM_KNOWLEDGE_BASE.md) and clearly distinguish between:
+* **Aggregated/cumulative Leq & Peak**: Evaluated over the whole measurement, such as $L_{\text{Aeq}}$, $L_{\text{Ceq}}$, $L_{\text{Zeq}}$, and cumulative peak hold $L_{\text{Cpeak}}(\text{Meas})$ / $L_{\text{Zpeak}}(\text{Meas})$. These values only exist during or after an active measurement run. In Live Idle Standby, they are unavailable (sentinel `-32768` $\to$ `'---'`).
+* **Current/short-term Leq & Live Peak**: The current short-time-period value, such as $L_{\text{Aeq},t}$, $L_{\text{Ceq},t}$, $L_{\text{Zeq},t}$, and live rolling peak $L_{\text{Cpeak},t}$ / $L_{\text{Cpeak},1\text{s}}$. In summary metric tiles (such as in the Time History Noise Value Bar), short-term peak must be labeled with an explicit qualifier (e.g. `LCpeak (Current)` or `LCpeak (Live)`) to avoid confusing the user with cumulative whole-measurement peak holds.
+* **Instantaneous L values**: Exponential time-weighted levels, such as $L_{\text{AF}}$, $L_{\text{CF}}$, $L_{\text{ZF}}$, $L_{\text{AS}}$, $L_{\text{CS}}$, $L_{\text{ZS}}$, $L_{\text{AI}}$, $L_{\text{CI}}$, $L_{\text{ZI}}$ ($\tau = 125\text{ ms}, 1000\text{ ms}, 35/1500\text{ ms}$). Note: Fast's 125 ms time constant is NOT a 125 ms Leq linear integration.
 
-Use the correct terminology and labels throughout the interface, especially in the 1/3-octave frequency histograms.
+Use the correct terminology and labels throughout the interface, especially in the 1/3-octave frequency histograms and Time History summary statistics.
 
 ### 3. Frequency Analysis - Live Mode
 * **Live mode means live display without an active measurement.**
@@ -113,4 +113,27 @@ Before implementing SLM-related behavior, carefully check the relevant SLM docum
 * **Zero Arbitrary Offsets or Synthetic Hacks**: Never arbitrarily add or subtract offsets (such as adding $+2.0\text{ dB}$ to $Z$-bands to synthesize $C$). Such assumptions violate fundamental acoustics and physical sound level meter norms.
 * **Missing or Disabled Data Handling**: If a parameter was disabled, unlogged, or not provided by the SLM (e.g., $C$-weighting disabled in a setup template), represent it faithfully as unlogged / `'---'` / `'--- (Disabled)'`.
 * **Proactive User Consultation**: Whenever there are questions, doubts, missing data, or ambiguities regarding instrument output or acoustic parameters, **always ask the user directly**, provide well-reasoned suggestions/options, and let the user choose the path forward. Never make ungrounded assumptions.
+
+### 12. Streamlined Elephant-Goldfish Model (Lean-EGM) Workflow
+To ensure maximum development speed, preserve token budget, and prevent workflow disruption while maintaining rigorous architectural safety, apply this streamlined, lightweight EGM model:
+
+#### 12.1 Pragmatic 3-Tier Classification
+* **Tier 3: Direct Implementation (Default for 80% of tasks — Zero Overhead)**
+  * **Scope**: UI refinements, styling, layout stabilization, button additions, label formatting, file screen adjustments, bug fixes, single-module improvements, and unit tests.
+  * **Action**: Skip EGM completely. Implement directly, run tests, and report results with zero ceremony or delay.
+* **Tier 2: Quick User Alignment ("Half-and-Half")**
+  * **Scope**: Moderate architectural choices where 2–3 valid UI/data approaches exist.
+  * **Action**: Ask a single, direct question presenting options (e.g., "For layout, do you prefer 2-Columns side-by-side or 2-Rows stacked?"). Proceed immediately once the user indicates preference.
+* **Tier 1: Lean EGM (Strictly Reserved for High-Complexity Architecture)**
+  * **Scope**: Novel streaming pipelines, multi-threaded concurrency, continuous data buffering with memory-exhaustion risks (e.g., the Time History dual-logging engine), or core cross-cutting state refactoring touching 4+ core files.
+  * **Streamlined 2-Step Protocol (Token & Time Optimized)**:
+    1. **Elephant Brief (Concise Architecture Spec)**: Main agent produces a compact, single-section design brief specifying: Data Flow & Stream lifecycles, Memory bounds & cleanup (ring-buffers), Direct SLM Web-XI node endpoints, and Test coverage strategy.
+    2. **Goldfish Fast Review (Stateless Peer Review)**: Spawns a single, lightweight subagent (using `Model: "flash"` for low token consumption and high speed) to audit the brief with fresh eyes against acoustic rules (IEC 61672, no synthetic offsets, memory leak safety).
+    3. **Immediate Build**: Upon review green-light, code implementation proceeds immediately.
+
+#### 12.2 Override Directives
+* If the user explicitly says *"use EGM"* or *"spec this out"*, follow Tier 1.
+* If the user explicitly says *"skip EGM"* or *"just code it"*, immediately follow Tier 3.
+* Never let EGM block or pause small, iterative enhancements that keep development momentum fluid.
+
 

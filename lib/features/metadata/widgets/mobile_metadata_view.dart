@@ -6,6 +6,7 @@ import '../../../core/models/acoustic_template_model.dart';
 import '../../../core/models/app_metadata.dart';
 import '../../../core/utils/storage_service.dart';
 import '../../../theme/hbkg_style.dart';
+import 'field_annotations_card.dart';
 
 /// Touch-optimized mobile metadata editor for Web-XI hardware slots 1–9
 class MobileMetadataView extends StatefulWidget {
@@ -16,7 +17,7 @@ class MobileMetadataView extends StatefulWidget {
 }
 
 class _MobileMetadataViewState extends State<MobileMetadataView> {
-  bool _masterMetadataAll = true;
+  bool _masterMetadataAll = false;
   bool _isSyncing = false;
   bool _isAcquiringGps = false;
 
@@ -311,6 +312,53 @@ class _MobileMetadataViewState extends State<MobileMetadataView> {
     }
   }
 
+  Future<void> _acquireSlmGpsLocation(AppState appState) async {
+    if (!appState.isConnected) {
+      StorageService.showNotification(
+        context,
+        'SLM is offline. Connect instrument first.',
+        icon: Icons.warning_amber,
+        isError: true,
+      );
+      return;
+    }
+    setState(() => _isAcquiringGps = true);
+    await appState.refreshSlmGpsStatus();
+    if (!mounted) return;
+    setState(() => _isAcquiringGps = false);
+
+    final about = appState.slmAboutData;
+    if (about != null && about.hasValidGps) {
+      final lat = about.latitude!.toStringAsFixed(6);
+      final lon = about.longitude!.toStringAsFixed(6);
+      setState(() {
+        _textControllers[0].text = '$lat, $lon';
+      });
+      await appState.updateMetadata(appState.metadata.copyWith(
+        latitude: about.latitude,
+        longitude: about.longitude,
+        altitude: about.altitude,
+      ));
+      if (mounted) {
+        StorageService.showNotification(
+          context,
+          'Acquired SLM Hardware GPS: ${about.formattedLatitude}, ${about.formattedLongitude} (${about.formattedPrecision})',
+          icon: Icons.gps_fixed,
+          color: HbkgColors.greenDark,
+        );
+      }
+    } else {
+      if (mounted) {
+        StorageService.showNotification(
+          context,
+          'No GNSS fix available on SLM hardware yet. Ensure clear sky view or enable GNSS in SLM settings.',
+          icon: Icons.gps_off,
+          isError: true,
+        );
+      }
+    }
+  }
+
   void _showTemplatePickerSheet(BuildContext context) {
     showModalBottomSheet(
       context: context,
@@ -468,6 +516,11 @@ class _MobileMetadataViewState extends State<MobileMetadataView> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // 0. Field Survey Annotations (Top of Metadata)
+            const FieldAnnotationsCard(isMobile: true),
+
+            const SizedBox(height: 4),
+
             // 1. Hero Summary Card
             _buildHeroSummaryCard(context, appState, isDark),
 
@@ -813,6 +866,15 @@ class _MobileMetadataViewState extends State<MobileMetadataView> {
                             : const Icon(Icons.gps_fixed, size: 13),
                         label: const Text('Get Device GPS Coordinates', style: TextStyle(fontSize: 11)),
                         onPressed: enabled && !_isAcquiringGps ? () => _acquireGpsLocation(appState) : null,
+                      ),
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+                        ),
+                        icon: const Icon(Icons.satellite_alt, size: 13, color: Colors.greenAccent),
+                        label: const Text('Acquire SLM GPS', style: TextStyle(fontSize: 11)),
+                        onPressed: enabled && !_isAcquiringGps ? () => _acquireSlmGpsLocation(appState) : null,
                       ),
                       Consumer<AppState>(
                         builder: (context, appState, _) {

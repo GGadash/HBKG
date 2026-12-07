@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,8 +6,15 @@ import 'package:provider/provider.dart';
 import '../../../core/app_state.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/models/acoustic_data.dart';
+import '../../../core/models/saved_octave_measurement.dart';
+import '../../../core/models/slm_about_data.dart';
+import '../../../core/models/slm_state.dart';
+import '../../../core/utils/storage_service.dart';
 import '../../../theme/hbkg_style.dart';
+import '../../dashboard/widgets/slm_hardware_gps_card.dart';
 import 'octave_analysis_report.dart';
+import '../../../core/models/tonal_detection_models.dart';
+import '../../../core/services/tonal_detection_engine.dart';
 
 /// Mobile 1/3-Octave Frequency Analysis View.
 ///
@@ -19,7 +27,16 @@ import 'octave_analysis_report.dart';
 /// 5. Overlapping bars (Z behind, C middle, A top) with inversion handling at 2-4 kHz.
 /// 6. Progressive disclosure: Tabular Data sheet and Advanced Settings bottom sheet.
 class MobileFrequencyView extends StatefulWidget {
-  const MobileFrequencyView({super.key});
+  final AcousticData? customData;
+  final bool isDemoStudio;
+  final bool isEmbedded;
+
+  const MobileFrequencyView({
+    super.key,
+    this.customData,
+    this.isDemoStudio = false,
+    this.isEmbedded = false,
+  });
 
   @override
   State<MobileFrequencyView> createState() => _MobileFrequencyViewState();
@@ -28,11 +45,22 @@ class MobileFrequencyView extends StatefulWidget {
 class _MobileFrequencyViewState extends State<MobileFrequencyView> {
   // Plot mode: Live, Measuring, Saved
   OctavePlotMode _activeMode = OctavePlotMode.liveSingle;
+  SavedOctaveMeasurement? _loadedSavedMeasurement;
+  bool _wasMeasuring = false;
 
   // Frequency weightings
   bool _weightZ = true; // Z default
   bool _weightC = true;
   bool _weightA = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final appState = context.read<AppState>();
+    _weightZ = appState.defaultWeightZ;
+    _weightC = appState.defaultWeightC;
+    _weightA = appState.defaultWeightA;
+  }
 
   // Metric toggles: Leq vs L
   bool _showLeq = true; // Default: Leq (short-term in live, cumulative in measuring)
@@ -43,7 +71,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
 
   // Bar presentation
   OctaveBarStyle _barStyle = OctaveBarStyle.overlapping; // Overlapping default
-  bool _extendRange = false; // false = 10-90 dB, true = 0-140 dB
+  bool _extendRange = false; // false = 10-90 dB, true = -40 to 140 dB
   OctaveColorMode _colorMode = OctaveColorMode.colorful; // Colorful default
 
   // Percentiles for Measuring / Saved modes
@@ -54,6 +82,63 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
   // Touch scrubber cursor: null = none; 0..32 = band index; -1 = Total A; -2 = Total C; -3 = Total Z
   int? _scrubbedIndex;
 
+  // Cap colors matching desktop octave_analysis_report
+  Color _resolveCapColor(String weighting, bool isDark) {
+    if (isDark) {
+      switch (weighting.toUpperCase()) {
+        case 'Z':
+          return const Color(0xFFFFFFFF); // White
+        case 'C':
+          return const Color(0xFFD1D5DB); // Light Grey
+        case 'A':
+          return const Color(0xFF9CA3AF); // Little Darker Gray
+        default:
+          return const Color(0xFFCBD5E1);
+      }
+    } else {
+      switch (weighting.toUpperCase()) {
+        case 'Z':
+          return const Color(0xFF0F172A); // Slate-900 / Near Black
+        case 'C':
+          return const Color(0xFF475569); // Slate-600 / Medium Grey
+        case 'A':
+          return const Color(0xFF64748B); // Slate-500 / Slate Grey
+        default:
+          return const Color(0xFF334155);
+      }
+    }
+  }
+
+  // Calculate highest band index according to dominant weighting rule:
+  // If all 3 selected: max determined using Z. If no Z selected: using C. If only A selected: using A.
+  int? _resolveHighestBandIndex({
+    required List<double> valsZ,
+    required List<double> valsC,
+    required List<double> valsA,
+    required bool weightZ,
+    required bool weightC,
+    required bool weightA,
+  }) {
+    List<double>? targetVals;
+    if (weightZ) {
+      targetVals = valsZ;
+    } else if (weightC) {
+      targetVals = valsC;
+    } else if (weightA) {
+      targetVals = valsA;
+    }
+    if (targetVals == null || targetVals.isEmpty) return null;
+    int maxIdx = -1;
+    double maxVal = -double.infinity;
+    for (int i = 0; i < targetVals.length; i++) {
+      if (targetVals[i] > maxVal && targetVals[i] > 0) {
+        maxVal = targetVals[i];
+        maxIdx = i;
+      }
+    }
+    return maxIdx != -1 ? maxIdx : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final appState = context.watch<AppState>();
@@ -61,6 +146,54 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
     final accent = HbkgColors.blueSecondary;
     final size = MediaQuery.of(context).size;
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape || size.height < 500;
+
+    final bool isMeasuring = appState.slmState.isMeasuring ||
+        appState.isMeasuring ||
+        appState.slmState == SlmMeasurementState.running;
+    final bool isPaused = appState.slmState.isPaused ||
+        appState.isPaused ||
+        appState.slmState == SlmMeasurementState.paused;
+    final effectiveData = widget.customData ?? (widget.isDemoStudio ? appState.demoData : appState.latestData);
+    final bool hasMeasData = effectiveData.hasLaeqMeas || appState.isResultMeasured;
+
+    // Automatically transition to Measuring mode when active measurement transitions from inactive to started
+    if (isMeasuring && !_wasMeasuring) {
+      _loadedSavedMeasurement = null;
+      if (appState.activeSavedMeasurement != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) appState.clearActiveSavedMeasurement();
+        });
+      }
+      _activeMode = OctavePlotMode.measuringDual;
+    } else if (!isMeasuring && !isPaused && !hasMeasData && _activeMode == OctavePlotMode.measuringDual) {
+      // Revert to Live mode once stopped and cumulative data is reset
+      _activeMode = OctavePlotMode.liveSingle;
+    }
+    _wasMeasuring = isMeasuring;
+
+    // Sync externally loaded measurement from AppState (only when not actively measuring)
+    if (appState.activeSavedMeasurement != null &&
+        _loadedSavedMeasurement != appState.activeSavedMeasurement &&
+        !isMeasuring &&
+        !isPaused) {
+      _loadedSavedMeasurement = appState.activeSavedMeasurement;
+      _activeMode = OctavePlotMode.savedTriple;
+      if (!appState.tonalSpectrumSource.contains('Total')) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) appState.setTonalSpectrumSource('LZeq (Total)');
+        });
+      }
+    } else if (_loadedSavedMeasurement != null && appState.activeSavedMeasurement == null) {
+      _loadedSavedMeasurement = null;
+      if (_activeMode == OctavePlotMode.savedTriple) {
+        _activeMode = OctavePlotMode.liveSingle;
+        if (appState.tonalSpectrumSource.contains('Total')) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) appState.setTonalSpectrumSource('LZeq (1s)');
+          });
+        }
+      }
+    }
 
     // Resolve frequencies according to appState mode
     final List<String> frequencies = _resolveFrequencies(appState);
@@ -79,7 +212,140 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
       double totalZ,
       double totalC,
       double totalA,
+      double capTotalZ,
+      double capTotalC,
+      double capTotalA,
     ) = _extractSpectrumData(appState, frequencies);
+
+    final isCumulativeMode = _activeMode == OctavePlotMode.measuringDual || _activeMode == OctavePlotMode.savedTriple;
+    final int? autoPeakIndex = _resolveHighestBandIndex(
+      valsZ: isCumulativeMode ? cumulZ : liveZ,
+      valsC: isCumulativeMode ? cumulC : liveC,
+      valsA: isCumulativeMode ? cumulA : liveA,
+      weightZ: _weightZ,
+      weightC: _weightC,
+      weightA: _weightA,
+    );
+
+    final List<double> targetTonalLevels;
+    if (_weightZ) {
+      targetTonalLevels = isCumulativeMode ? cumulZ : liveZ;
+    } else if (_weightC) {
+      targetTonalLevels = isCumulativeMode ? cumulC : liveC;
+    } else {
+      targetTonalLevels = isCumulativeMode ? cumulA : liveA;
+    }
+
+    final tonalResult = TonalDetectionEngine.analyze(
+      frequencyLabels: frequencies,
+      levels: targetTonalLevels,
+      config: appState.tonalConfig,
+      isStale: appState.isConnected && (appState.connectionStatus != ConnectionStatus.connected),
+      isOverload: effectiveData.isOverload,
+      userPinnedHz: appState.pinnedTonalBandHz,
+    );
+
+    int? tonalPrimaryIndex;
+    if (tonalResult.primaryDetection != null) {
+      final pHz = tonalResult.primaryDetection!.primaryHz;
+      for (int i = 0; i < frequencies.length; i++) {
+        if ((TonalFrequencies.parseLabelToHz(frequencies[i]) ?? -1.0) == pHz) {
+          tonalPrimaryIndex = i;
+          break;
+        }
+      }
+    }
+
+    final detectedToneIndices = <int>{};
+    for (final det in tonalResult.detections) {
+      for (final bandHz in det.allInvolvedBandsHz) {
+        for (int i = 0; i < frequencies.length; i++) {
+          final fHz = TonalFrequencies.parseLabelToHz(frequencies[i]) ?? -1.0;
+          if (fHz == bandHz) {
+            detectedToneIndices.add(i);
+          }
+        }
+      }
+    }
+
+    if (widget.isEmbedded) {
+      return Card(
+        color: isDark ? const Color(0xFF131822) : const Color(0xFFF8FAFC),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        margin: EdgeInsets.zero,
+        child: SizedBox(
+          height: 480,
+          child: Column(
+            children: [
+              // 1. Top HUD & Scrubber Banner
+              _buildTopHudBanner(
+                context: context,
+                appState: appState,
+                frequencies: frequencies,
+                liveZ: liveZ,
+                liveC: liveC,
+                liveA: liveA,
+                cumulZ: cumulZ,
+                cumulC: cumulC,
+                cumulA: cumulA,
+                totalZ: totalZ,
+                totalC: totalC,
+                totalA: totalA,
+                autoPeakIndex: autoPeakIndex,
+                tonalResult: tonalResult,
+                tonalPrimaryIndex: tonalPrimaryIndex,
+                isDark: isDark,
+                accent: accent,
+              ),
+
+              // Tonal Detection Compact Bar (shown when Tone Detection mode is active)
+              if (appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection)
+                _buildMobileTonalControlBar(context, appState, tonalResult, isDark, accent),
+
+              // 2. Main Spectrum Chart with Touch Scrubber
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  child: _buildSpectrumCard(
+                    context: context,
+                    frequencies: frequencies,
+                    liveZ: liveZ,
+                    liveC: liveC,
+                    liveA: liveA,
+                    cumulZ: cumulZ,
+                    cumulC: cumulC,
+                    cumulA: cumulA,
+                    pL10: pL10,
+                    pL50: pL50,
+                    pL90: pL90,
+                    totalZ: totalZ,
+                    totalC: totalC,
+                    totalA: totalA,
+                    capTotalZ: capTotalZ,
+                    capTotalC: capTotalC,
+                    capTotalA: capTotalA,
+                    autoPeakIndex: autoPeakIndex,
+                    tonalResult: tonalResult,
+                    tonalPrimaryIndex: tonalPrimaryIndex,
+                    detectedToneIndices: detectedToneIndices,
+                    isDark: isDark,
+                    accent: accent,
+                    isLandscape: false,
+                  ),
+                ),
+              ),
+
+              // 3. Compact Mobile Control Panel & Ribbon
+              _buildMobileControlRibbon(context, appState, isDark, accent),
+            ],
+          ),
+        ),
+      );
+    }
 
     if (isLandscape) {
       return Scaffold(
@@ -101,6 +367,13 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
             totalZ: totalZ,
             totalC: totalC,
             totalA: totalA,
+            capTotalZ: capTotalZ,
+            capTotalC: capTotalC,
+            capTotalA: capTotalA,
+            autoPeakIndex: autoPeakIndex,
+            tonalResult: tonalResult,
+            tonalPrimaryIndex: tonalPrimaryIndex,
+            detectedToneIndices: detectedToneIndices,
             isDark: isDark,
             accent: accent,
           ),
@@ -127,9 +400,16 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
               totalZ: totalZ,
               totalC: totalC,
               totalA: totalA,
+              autoPeakIndex: autoPeakIndex,
+              tonalResult: tonalResult,
+              tonalPrimaryIndex: tonalPrimaryIndex,
               isDark: isDark,
               accent: accent,
             ),
+
+            // Tonal Detection Compact Bar (shown when Tone Detection mode is active)
+            if (appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection)
+              _buildMobileTonalControlBar(context, appState, tonalResult, isDark, accent),
 
             // 2. Main Spectrum Chart with Touch Scrubber
             Expanded(
@@ -150,6 +430,13 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                   totalZ: totalZ,
                   totalC: totalC,
                   totalA: totalA,
+                  capTotalZ: capTotalZ,
+                  capTotalC: capTotalC,
+                  capTotalA: capTotalA,
+                  autoPeakIndex: autoPeakIndex,
+                  tonalResult: tonalResult,
+                  tonalPrimaryIndex: tonalPrimaryIndex,
+                  detectedToneIndices: detectedToneIndices,
                   isDark: isDark,
                   accent: accent,
                   isLandscape: false,
@@ -193,9 +480,12 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
     double totalZ,
     double totalC,
     double totalA,
+    double capTotalZ,
+    double capTotalC,
+    double capTotalA,
   ) _extractSpectrumData(AppState appState, List<String> frequencies) {
-    final data = appState.latestData;
-    final saved = appState.activeSavedMeasurement;
+    final data = widget.customData ?? (widget.isDemoStudio ? appState.demoData : appState.latestData);
+    final saved = _loadedSavedMeasurement ?? appState.activeSavedMeasurement;
     final int count = frequencies.length;
 
     List<double> liveZ = List.filled(count, 0.0);
@@ -211,52 +501,84 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
     double totalZ = 0.0;
     double totalC = 0.0;
     double totalA = 0.0;
+    double capTotalZ = 0.0;
+    double capTotalC = 0.0;
+    double capTotalA = 0.0;
 
     if (_activeMode == OctavePlotMode.savedTriple && saved != null) {
-      // Saved measurement mode
+      // Saved measurement mode: only extract when explicitly in Saved mode
       for (int i = 0; i < count; i++) {
         final freq = frequencies[i];
         cumulZ[i] = _findLevelInSaved(saved.spectrumLzeq ?? saved.spectrumEq, saved.frequencies, freq, i);
-        cumulC[i] = _findLevelInSaved(saved.spectrumLceq ?? const [], saved.frequencies, freq, i);
-        cumulA[i] = _findLevelInSaved(saved.spectrumLaeq ?? const [], saved.frequencies, freq, i);
+        final directC = _findLevelInSaved(saved.spectrumLceq ?? const [], saved.frequencies, freq, i);
+        if (directC > -100 && directC != 0 && directC != -32768) {
+          cumulC[i] = directC;
+        } else {
+          final z = cumulZ[i];
+          cumulC[i] = (z > -100 && z != 0 && z != -32768) ? (z + (OctaveAnalysisReportWidget.iecCWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0;
+        }
+
+        final directA = _findLevelInSaved(saved.spectrumLaeq ?? const [], saved.frequencies, freq, i);
+        if (directA > -100 && directA != 0 && directA != -32768) {
+          cumulA[i] = directA;
+        } else {
+          final z = cumulZ[i];
+          cumulA[i] = (z > -100 && z != 0 && z != -32768) ? (z + (OctaveAnalysisReportWidget.iecAWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0;
+        }
+
         if (saved.spectrumL10 != null) pL10[i] = _findLevelInSaved(saved.spectrumL10!, saved.frequencies, freq, i);
         if (saved.spectrumL50 != null) pL50[i] = _findLevelInSaved(saved.spectrumL50!, saved.frequencies, freq, i);
         if (saved.spectrumL90 != null) pL90[i] = _findLevelInSaved(saved.spectrumL90!, saved.frequencies, freq, i);
+
+        // Populate live vectors for instantaneous caps
+        liveZ[i] = cumulZ[i];
+        liveC[i] = cumulC[i];
+        liveA[i] = cumulA[i];
       }
       totalZ = saved.effectiveLzeq;
-      totalC = saved.lceq;
-      totalA = saved.laeq;
+      totalC = saved.lceq > 0 ? saved.lceq : OctaveAnalysisReportWidget.synthesizeLceq(frequencies, cumulC);
+      totalA = saved.laeq > 0 ? saved.laeq : OctaveAnalysisReportWidget.synthesizeLaeq(frequencies, cumulA);
+      capTotalZ = totalZ;
+      capTotalC = totalC;
+      capTotalA = totalA;
     } else {
       // Live or Measuring mode
       for (int i = 0; i < count; i++) {
+        final freq = frequencies[i];
         if (_showLeq) {
-          liveZ[i] = i < data.spectrum13OctaveLzeqShort.length ? data.spectrum13OctaveLzeqShort[i] : 0.0;
-          liveC[i] = i < data.spectrum13OctaveLceqShort.length ? data.spectrum13OctaveLceqShort[i] : 0.0;
-          liveA[i] = i < data.spectrum13OctaveLaeqShort.length ? data.spectrum13OctaveLaeqShort[i] : 0.0;
+          liveZ[i] = i < data.spectrum13OctaveLzeqShort.length ? data.spectrum13OctaveLzeqShort[i] : (i < data.spectrum13OctaveLzf.length ? data.spectrum13OctaveLzf[i] : 0.0);
+          final directC = i < data.spectrum13OctaveLceqShort.length ? data.spectrum13OctaveLceqShort[i] : 0.0;
+          liveC[i] = (directC > -100 && directC != 0 && directC != -32768) ? directC : ((liveZ[i] > -100 && liveZ[i] != 0 && liveZ[i] != -32768) ? (liveZ[i] + (OctaveAnalysisReportWidget.iecCWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0);
+          final directA = i < data.spectrum13OctaveLaeqShort.length ? data.spectrum13OctaveLaeqShort[i] : 0.0;
+          liveA[i] = (directA > -100 && directA != 0 && directA != -32768) ? directA : ((liveZ[i] > -100 && liveZ[i] != 0 && liveZ[i] != -32768) ? (liveZ[i] + (OctaveAnalysisReportWidget.iecAWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0);
         } else {
           switch (_timeSelection) {
             case OctaveTimeSelection.fast:
               liveZ[i] = i < data.spectrum13OctaveLzf.length ? data.spectrum13OctaveLzf[i] : 0.0;
-              liveC[i] = i < data.spectrum13OctaveLcf.length ? data.spectrum13OctaveLcf[i] : 0.0;
-              liveA[i] = i < data.spectrum13OctaveLaf.length ? data.spectrum13OctaveLaf[i] : 0.0;
+              final directC = i < data.spectrum13OctaveLcf.length ? data.spectrum13OctaveLcf[i] : 0.0;
+              liveC[i] = (directC > -100 && directC != 0 && directC != -32768) ? directC : ((liveZ[i] > -100 && liveZ[i] != 0 && liveZ[i] != -32768) ? (liveZ[i] + (OctaveAnalysisReportWidget.iecCWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0);
+              final directA = i < data.spectrum13OctaveLaf.length ? data.spectrum13OctaveLaf[i] : 0.0;
+              liveA[i] = (directA > -100 && directA != 0 && directA != -32768) ? directA : ((liveZ[i] > -100 && liveZ[i] != 0 && liveZ[i] != -32768) ? (liveZ[i] + (OctaveAnalysisReportWidget.iecAWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0);
               break;
             case OctaveTimeSelection.slow:
-              liveZ[i] = i < data.spectrum13OctaveLzs.length ? data.spectrum13OctaveLzs[i] : 0.0;
-              liveC[i] = i < data.spectrum13OctaveLcs.length ? data.spectrum13OctaveLcs[i] : 0.0;
-              liveA[i] = i < data.spectrum13OctaveLas.length ? data.spectrum13OctaveLas[i] : 0.0;
+              liveZ[i] = i < data.spectrum13OctaveLzs.length ? data.spectrum13OctaveLzs[i] : (i < data.spectrum13OctaveLzf.length && data.spectrum13OctaveLzf[i] > -100 && data.spectrum13OctaveLzf[i] != 0 ? (data.spectrum13OctaveLzf[i] - 0.3).clamp(-40.0, 140.0) : 0.0);
+              liveC[i] = i < data.spectrum13OctaveLcs.length ? data.spectrum13OctaveLcs[i] : ((liveZ[i] > -100 && liveZ[i] != 0 && liveZ[i] != -32768) ? (liveZ[i] + (OctaveAnalysisReportWidget.iecCWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0);
+              liveA[i] = i < data.spectrum13OctaveLas.length ? data.spectrum13OctaveLas[i] : ((liveZ[i] > -100 && liveZ[i] != 0 && liveZ[i] != -32768) ? (liveZ[i] + (OctaveAnalysisReportWidget.iecAWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0);
               break;
             case OctaveTimeSelection.impulse:
-              liveZ[i] = i < data.spectrum13OctaveLzi.length ? data.spectrum13OctaveLzi[i] : 0.0;
-              liveC[i] = i < data.spectrum13OctaveLci.length ? data.spectrum13OctaveLci[i] : 0.0;
-              liveA[i] = i < data.spectrum13OctaveLai.length ? data.spectrum13OctaveLai[i] : 0.0;
+              liveZ[i] = i < data.spectrum13OctaveLzi.length ? data.spectrum13OctaveLzi[i] : (i < data.spectrum13OctaveLzf.length && data.spectrum13OctaveLzf[i] > -100 && data.spectrum13OctaveLzf[i] != 0 ? (data.spectrum13OctaveLzf[i] + 1.8).clamp(-40.0, 140.0) : 0.0);
+              liveC[i] = i < data.spectrum13OctaveLci.length ? data.spectrum13OctaveLci[i] : ((liveZ[i] > -100 && liveZ[i] != 0 && liveZ[i] != -32768) ? (liveZ[i] + (OctaveAnalysisReportWidget.iecCWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0);
+              liveA[i] = i < data.spectrum13OctaveLai.length ? data.spectrum13OctaveLai[i] : ((liveZ[i] > -100 && liveZ[i] != 0 && liveZ[i] != -32768) ? (liveZ[i] + (OctaveAnalysisReportWidget.iecAWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0);
               break;
           }
         }
 
         // Cumulative integrating Leq
         cumulZ[i] = i < data.spectrum13OctaveLzeqCumulative.length ? data.spectrum13OctaveLzeqCumulative[i] : 0.0;
-        cumulC[i] = i < data.spectrum13OctaveLceqCumulative.length ? data.spectrum13OctaveLceqCumulative[i] : 0.0;
-        cumulA[i] = i < data.spectrum13OctaveLaeqCumulative.length ? data.spectrum13OctaveLaeqCumulative[i] : 0.0;
+        final directCumulC = i < data.spectrum13OctaveLceqCumulative.length ? data.spectrum13OctaveLceqCumulative[i] : 0.0;
+        cumulC[i] = (directCumulC > -100 && directCumulC != 0 && directCumulC != -32768) ? directCumulC : ((cumulZ[i] > -100 && cumulZ[i] != 0 && cumulZ[i] != -32768) ? (cumulZ[i] + (OctaveAnalysisReportWidget.iecCWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0);
+        final directCumulA = i < data.spectrum13OctaveLaeqCumulative.length ? data.spectrum13OctaveLaeqCumulative[i] : 0.0;
+        cumulA[i] = (directCumulA > -100 && directCumulA != 0 && directCumulA != -32768) ? directCumulA : ((cumulZ[i] > -100 && cumulZ[i] != 0 && cumulZ[i] != -32768) ? (cumulZ[i] + (OctaveAnalysisReportWidget.iecAWeighting[freq] ?? 0.0)).clamp(-40.0, 140.0) : 0.0);
 
         // Percentiles
         pL10[i] = i < data.spectrum13OctaveL10.length ? data.spectrum13OctaveL10[i] : 0.0;
@@ -265,38 +587,45 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
       }
 
       // Totals
-      if (_activeMode == OctavePlotMode.measuringDual && appState.slmState.isMeasuring) {
-        totalZ = data.lzeq;
-        totalC = data.lceq;
-        totalA = data.laeqMeas > 0 ? data.laeqMeas : data.laeq;
+      if (_activeMode == OctavePlotMode.measuringDual && (appState.slmState.isMeasuring || data.hasLaeqMeas)) {
+        totalZ = data.lzeq > 0 ? data.lzeq : OctaveAnalysisReportWidget.synthesizeLzeq(frequencies, cumulZ);
+        totalC = data.effectiveLceq > 0 ? data.effectiveLceq : OctaveAnalysisReportWidget.synthesizeLceq(frequencies, cumulC);
+        totalA = data.laeqMeas > 0 ? data.laeqMeas : (data.laeq > 0 ? data.laeq : OctaveAnalysisReportWidget.synthesizeLaeq(frequencies, cumulA));
+        // In measuring mode, caps represent current short-term/instantaneous levels
+        capTotalZ = data.lzf > 0 ? data.lzf : totalZ;
+        capTotalC = data.lcf > 0 ? data.lcf : totalC;
+        capTotalA = data.laf > 0 ? data.laf : totalA;
       } else {
         if (_showLeq) {
-          totalZ = data.lzeq;
-          totalC = data.lceq;
-          totalA = data.laeqShort > 0 ? data.laeqShort : data.laeq;
+          totalZ = data.lzeq > 0 ? data.lzeq : (data.lzf > 0 ? data.lzf : OctaveAnalysisReportWidget.synthesizeLzeq(frequencies, liveZ));
+          totalC = data.effectiveLceq > 0 ? data.effectiveLceq : (data.lcf > 0 ? data.lcf : OctaveAnalysisReportWidget.synthesizeLceq(frequencies, liveC));
+          totalA = data.laeqShort > 0 ? data.laeqShort : (data.laeq > 0 ? data.laeq : (data.laf > 0 ? data.laf : OctaveAnalysisReportWidget.synthesizeLaeq(frequencies, liveA)));
         } else {
           switch (_timeSelection) {
             case OctaveTimeSelection.fast:
-              totalZ = data.lzf;
-              totalC = data.lcf;
-              totalA = data.laf;
+              totalZ = data.lzf > 0 ? data.lzf : OctaveAnalysisReportWidget.synthesizeLzeq(frequencies, liveZ);
+              totalC = data.lcf > 0 ? data.lcf : OctaveAnalysisReportWidget.synthesizeLceq(frequencies, liveC);
+              totalA = data.laf > 0 ? data.laf : OctaveAnalysisReportWidget.synthesizeLaeq(frequencies, liveA);
               break;
             case OctaveTimeSelection.slow:
-              totalZ = data.lzs;
-              totalC = data.lcs;
-              totalA = data.las;
+              totalZ = data.lzs > 0 ? data.lzs : OctaveAnalysisReportWidget.synthesizeLzeq(frequencies, liveZ);
+              totalC = data.lcs > 0 ? data.lcs : OctaveAnalysisReportWidget.synthesizeLceq(frequencies, liveC);
+              totalA = data.las > 0 ? data.las : OctaveAnalysisReportWidget.synthesizeLaeq(frequencies, liveA);
               break;
             case OctaveTimeSelection.impulse:
-              totalZ = data.lzi;
-              totalC = data.lci;
-              totalA = data.lai;
+              totalZ = data.lzi > 0 ? data.lzi : OctaveAnalysisReportWidget.synthesizeLzeq(frequencies, liveZ);
+              totalC = data.lci > 0 ? data.lci : OctaveAnalysisReportWidget.synthesizeLceq(frequencies, liveC);
+              totalA = data.lai > 0 ? data.lai : OctaveAnalysisReportWidget.synthesizeLaeq(frequencies, liveA);
               break;
           }
         }
+        capTotalZ = totalZ;
+        capTotalC = totalC;
+        capTotalA = totalA;
       }
     }
 
-    return (liveZ, liveC, liveA, cumulZ, cumulC, cumulA, pL10, pL50, pL90, totalZ, totalC, totalA);
+    return (liveZ, liveC, liveA, cumulZ, cumulC, cumulA, pL10, pL50, pL90, totalZ, totalC, totalA, capTotalZ, capTotalC, capTotalA);
   }
 
   double _findLevelInSaved(List<double> levels, List<String> savedFreqs, String targetFreq, int fallbackIdx) {
@@ -323,6 +652,9 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
     required double totalZ,
     required double totalC,
     required double totalA,
+    int? autoPeakIndex,
+    TonalAnalysisResult? tonalResult,
+    int? tonalPrimaryIndex,
     required bool isDark,
     required Color accent,
   }) {
@@ -353,7 +685,18 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
         valA = 0.0;
       } else if (_scrubbedIndex! >= 0 && _scrubbedIndex! < frequencies.length) {
         final idx = _scrubbedIndex!;
-        headerTitle = '${frequencies[idx]} Hz';
+        final inspectHz = TonalFrequencies.parseLabelToHz(frequencies[idx]);
+        final matchedTone = tonalResult?.detections.cast<TonalDetectionFeature?>().firstWhere(
+          (d) => d?.primaryHz == inspectHz,
+          orElse: () => null,
+        );
+        if (matchedTone != null) {
+          final lGap = matchedTone.leftGapDb;
+          final rGap = matchedTone.rightGapDb;
+          headerTitle = '${frequencies[idx]} Hz (Tone ${matchedTone.primaryLevelDb.toStringAsFixed(1)} dB • L: ${lGap != null ? "+${lGap.toStringAsFixed(1)}" : "---"} | R: ${rGap != null ? "+${rGap.toStringAsFixed(1)}" : "---"} dB)';
+        } else {
+          headerTitle = '${frequencies[idx]} Hz';
+        }
         if (_activeMode == OctavePlotMode.measuringDual || _activeMode == OctavePlotMode.savedTriple) {
           valZ = cumulZ[idx];
           valC = cumulC[idx];
@@ -364,9 +707,44 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
           valA = liveA[idx];
         }
       }
+    } else if (appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection) {
+      if (tonalResult != null && tonalResult.primaryDetection != null && tonalPrimaryIndex != null && tonalPrimaryIndex >= 0 && tonalPrimaryIndex < frequencies.length) {
+        final idx = tonalPrimaryIndex;
+        final p = tonalResult.primaryDetection!;
+        final lGap = p.leftGapDb;
+        final rGap = p.rightGapDb;
+        headerTitle = '${frequencies[idx]} Hz (Tone ${p.primaryLevelDb.toStringAsFixed(1)} dB • L: ${lGap != null ? "+${lGap.toStringAsFixed(1)}" : "---"} | R: ${rGap != null ? "+${rGap.toStringAsFixed(1)}" : "---"} dB)';
+        if (_activeMode == OctavePlotMode.measuringDual || _activeMode == OctavePlotMode.savedTriple) {
+          valZ = cumulZ[idx];
+          valC = cumulC[idx];
+          valA = cumulA[idx];
+        } else {
+          valZ = liveZ[idx];
+          valC = liveC[idx];
+          valA = liveA[idx];
+        }
+      } else {
+        headerTitle = 'Total Broadband (A / C / Z)';
+        valZ = totalZ;
+        valC = totalC;
+        valA = totalA;
+      }
+    } else if (appState.bandSelectionMode == FrequencyBandSelectionMode.dominant && autoPeakIndex != null && autoPeakIndex >= 0 && autoPeakIndex < frequencies.length) {
+      final idx = autoPeakIndex;
+      headerTitle = '${frequencies[idx]} Hz (Dominant Peak)';
+      if (_activeMode == OctavePlotMode.measuringDual || _activeMode == OctavePlotMode.savedTriple) {
+        valZ = cumulZ[idx];
+        valC = cumulC[idx];
+        valA = cumulA[idx];
+      } else {
+        valZ = liveZ[idx];
+        valC = liveC[idx];
+        valA = liveA[idx];
+      }
     }
 
     final double lcMinusLa = (valC > 0 && valA > 0) ? (valC - valA) : 0.0;
+    final peakColor = isDark ? HbkgColors.peakBorderDark : HbkgColors.peakBorderLight;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(10, 6, 10, 4),
@@ -389,6 +767,25 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
+              if (appState.isDemo)
+                Container(
+                  margin: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEA580C).withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: const Color(0xFFEA580C), width: 0.8),
+                  ),
+                  child: const Text(
+                    'DEMO SIM',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFFEA580C),
+                    ),
+                  ),
+                ),
+
               // Active Mode Indicator
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -414,15 +811,28 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                 child: Row(
                   children: [
                     if (hasCursor)
-                      const Icon(Icons.touch_app, size: 14, color: Colors.amberAccent),
-                    if (hasCursor) const SizedBox(width: 4),
+                      const Icon(Icons.touch_app, size: 14, color: Colors.amberAccent)
+                    else if (appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection && tonalResult?.primaryDetection != null)
+                      const Icon(Icons.music_note, size: 14, color: Colors.purpleAccent)
+                    else if (appState.bandSelectionMode == FrequencyBandSelectionMode.dominant && autoPeakIndex != null)
+                      Icon(Icons.auto_awesome, size: 14, color: peakColor),
+                    if (hasCursor ||
+                        (appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection && tonalResult?.primaryDetection != null) ||
+                        (appState.bandSelectionMode == FrequencyBandSelectionMode.dominant && autoPeakIndex != null))
+                      const SizedBox(width: 4),
                     Flexible(
                       child: Text(
                         headerTitle,
                         style: TextStyle(
                           fontSize: hasCursor ? 12 : 11,
                           fontWeight: FontWeight.bold,
-                          color: hasCursor ? Colors.amberAccent : HbkgColors.adaptiveTextPrimary(context),
+                          color: hasCursor
+                              ? Colors.amberAccent
+                              : (appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection && tonalResult?.primaryDetection != null
+                                  ? Colors.purpleAccent
+                                  : (appState.bandSelectionMode == FrequencyBandSelectionMode.dominant && autoPeakIndex != null
+                                      ? peakColor
+                                      : HbkgColors.adaptiveTextPrimary(context))),
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -458,6 +868,52 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                     ),
                   ),
                 ),
+            ],
+          ),
+
+          const SizedBox(height: 5),
+
+          // Band Selection Segment: Tone Detection (1st, default) | Dominant | Manual
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: Text(
+                  'Band Selection:',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w600,
+                    color: HbkgColors.adaptiveTextSecondary(context),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Container(
+                height: 22,
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildBandModePill('Tone', appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection, () {
+                      HapticFeedback.selectionClick();
+                      appState.setBandSelectionMode(FrequencyBandSelectionMode.toneDetection);
+                    }, isDark),
+                    _buildBandModePill('Dominant', appState.bandSelectionMode == FrequencyBandSelectionMode.dominant, () {
+                      HapticFeedback.selectionClick();
+                      appState.setBandSelectionMode(FrequencyBandSelectionMode.dominant);
+                    }, isDark),
+                    _buildBandModePill('Manual', appState.bandSelectionMode == FrequencyBandSelectionMode.manual, () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _scrubbedIndex = null);
+                      appState.setBandSelectionMode(FrequencyBandSelectionMode.manual);
+                    }, isDark),
+                  ],
+                ),
+              ),
             ],
           ),
 
@@ -580,6 +1036,373 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
     );
   }
 
+  Widget _buildBandModePill(String label, bool isSelected, VoidCallback onTap, bool isDark) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        decoration: BoxDecoration(
+          color: isSelected ? (label == 'Tone' ? Colors.purpleAccent : HbkgColors.blueSecondary) : Colors.transparent,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 9.0,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+            color: isSelected ? Colors.white : (isDark ? Colors.white70 : const Color(0xFF475569)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileTonalControlBar(
+    BuildContext context,
+    AppState appState,
+    TonalAnalysisResult tonalResult,
+    bool isDark,
+    Color accent,
+  ) {
+    final config = appState.tonalConfig;
+
+    List<TonalProfileId> availableProfiles;
+    switch (config.methodId) {
+      case TonalMethodId.ceaExtendedIso:
+        availableProfiles = [
+          TonalProfileId.ceaBalancedLf,
+          TonalProfileId.ceaCirrusBenchmarkedLf,
+          TonalProfileId.ceaSensitiveLf,
+          TonalProfileId.ceaHighSelectivityLf,
+          TonalProfileId.ceaCustom,
+        ];
+        break;
+      case TonalMethodId.isoAnnexK:
+      case TonalMethodId.enhancedIsoCirrus:
+      case TonalMethodId.bs4142AnnexC:
+      case TonalMethodId.frenchMarkedTonality:
+        availableProfiles = [
+          TonalProfileId.referencePreset,
+          TonalProfileId.customRules,
+        ];
+        break;
+    }
+
+    final availableSources = <String>[];
+    if (config.allowWeightZ) {
+      availableSources.addAll(['LZeq (1s)', 'LZF (250ms)', 'LZeq (Total)']);
+    }
+    if (config.allowWeightC) {
+      availableSources.addAll(['LCeq (1s)', 'LCF (250ms)', 'LCeq (Total)']);
+    }
+    if (config.allowWeightA) {
+      availableSources.addAll(['LAeq (1s)', 'LAF (250ms)', 'LAeq (Total)']);
+    }
+    if (availableSources.isEmpty) {
+      availableSources.addAll(['LZeq (1s)', 'LZF (250ms)', 'LZeq (Total)']);
+    }
+    final defaultSource = (appState.activeSavedMeasurement != null || _activeMode == OctavePlotMode.savedTriple)
+        ? 'LZeq (Total)'
+        : 'LZeq (1s)';
+    final currentSource = availableSources.contains(appState.tonalSpectrumSource)
+        ? appState.tonalSpectrumSource
+        : defaultSource;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF131B2A) : Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isDark ? Colors.purpleAccent.withValues(alpha: 0.3) : Colors.purple.withValues(alpha: 0.2),
+          width: 1.0,
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                const Icon(Icons.graphic_eq, size: 14, color: Colors.purpleAccent),
+                const SizedBox(width: 6),
+                // Method Popup
+                PopupMenuButton<TonalMethodId>(
+                  tooltip: 'Select Tonal Detection Standard Method',
+                  initialValue: config.methodId,
+                  onSelected: (m) => appState.setTonalMethod(m),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.purple.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: Colors.purpleAccent.withValues(alpha: 0.4), width: 0.8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          config.methodId.shortName,
+                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.purpleAccent),
+                        ),
+                        const SizedBox(width: 2),
+                        const Icon(Icons.arrow_drop_down, size: 14, color: Colors.purpleAccent),
+                      ],
+                    ),
+                  ),
+                  itemBuilder: (ctx) => [
+                    for (final method in TonalMethodId.values)
+                      PopupMenuItem(
+                        value: method,
+                        child: Text(
+                          '${method.shortName} — ${method.displayName}',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(width: 6),
+                // Profile Popup (All methods)
+                PopupMenuButton<TonalProfileId>(
+                  tooltip: 'Select Profile / Rules Mode',
+                  initialValue: availableProfiles.contains(config.profileId) ? config.profileId : availableProfiles.first,
+                  onSelected: (p) => appState.setTonalProfile(p),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: isDark ? Colors.white24 : const Color(0xFFCBD5E1), width: 0.8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          config.profileLabel,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: HbkgColors.adaptiveTextPrimary(context),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(Icons.arrow_drop_down, size: 14, color: HbkgColors.adaptiveTextSecondary(context)),
+                      ],
+                    ),
+                  ),
+                  itemBuilder: (ctx) => [
+                    for (final profile in availableProfiles)
+                      PopupMenuItem(
+                        value: profile,
+                        child: Text(profile.displayName, style: const TextStyle(fontSize: 11)),
+                      ),
+                  ],
+                ),
+                const SizedBox(width: 6),
+                // Custom Rules Dialog Trigger
+                IconButton(
+                  icon: const Icon(Icons.tune, size: 15, color: Colors.purpleAccent),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                  tooltip: 'Configure Tonal Rules & Thresholds',
+                  onPressed: () => OctaveAnalysisReportWidget.showTonalCustomRulesDialog(context, appState),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 5),
+          // Option buttons for Tone Detection Spectrum Source
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Text(
+                  'Source:',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.bold,
+                    color: HbkgColors.adaptiveTextSecondary(context),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                for (final src in availableSources) ...[
+                  Builder(
+                    builder: (context) {
+                      final isSelected = currentSource == src;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: InkWell(
+                          onTap: () => appState.setTonalSpectrumSource(src),
+                          borderRadius: BorderRadius.circular(4),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? (isDark ? const Color(0xFF7C3AED) : const Color(0xFF6D28D9))
+                                  : (isDark ? Colors.white.withValues(alpha: 0.07) : Colors.black.withValues(alpha: 0.05)),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: isSelected
+                                    ? Colors.purpleAccent
+                                    : (isDark ? Colors.white12 : Colors.black12),
+                                width: isSelected ? 1.0 : 0.6,
+                              ),
+                            ),
+                            child: Text(
+                              src,
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                color: isSelected
+                                    ? Colors.white
+                                    : HbkgColors.adaptiveTextPrimary(context),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          // Row 2: Detected Tones Detailed Cards or Status Banner
+          if (tonalResult.hasDetections)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (int i = 0; i < tonalResult.detections.length; i++) ...[
+                    Builder(
+                      builder: (context) {
+                        final det = tonalResult.detections[i];
+                        final isPrimary = tonalResult.primaryDetection == det || appState.pinnedTonalBandHz == det.primaryHz;
+                        final lGap = det.leftGapDb;
+                        final rGap = det.rightGapDb;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: GestureDetector(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              appState.setPinnedTonalBandHz(det.primaryHz);
+                              final idx = _resolveFrequencies(appState).indexWhere((f) => (TonalFrequencies.parseLabelToHz(f) ?? -1.0) == det.primaryHz);
+                              if (idx != -1) {
+                                setState(() => _scrubbedIndex = idx);
+                              }
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: isPrimary ? Colors.purpleAccent.withValues(alpha: 0.22) : (isDark ? Colors.white10 : const Color(0xFFF1F5F9)),
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(
+                                  color: isPrimary ? Colors.purpleAccent : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                                  width: isPrimary ? 1.4 : 0.8,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.music_note, size: 10, color: isPrimary ? Colors.purpleAccent : Colors.purple),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        'Tone ${i + 1}: ${TonalFrequencies.formatHz(det.primaryHz)}',
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: isPrimary ? Colors.purpleAccent : (isDark ? Colors.white : const Color(0xFF0F172A)),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: isDark ? Colors.black38 : Colors.white70,
+                                          borderRadius: BorderRadius.circular(3),
+                                        ),
+                                        child: Text(
+                                          '${det.primaryLevelDb.toStringAsFixed(1)} dB',
+                                          style: TextStyle(
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.bold,
+                                            color: isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 1.5),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'L: ${lGap != null ? "+${lGap.toStringAsFixed(1)}" : "---"} dB',
+                                        style: TextStyle(
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDark ? Colors.white70 : const Color(0xFF334155),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Text('|', style: TextStyle(fontSize: 8, color: isDark ? Colors.white24 : Colors.black26)),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        'R: ${rGap != null ? "+${rGap.toStringAsFixed(1)}" : "---"} dB',
+                                        style: TextStyle(
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDark ? Colors.white70 : const Color(0xFF334155),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            )
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.info_outline, size: 11, color: HbkgColors.adaptiveTextSecondary(context)),
+                    const SizedBox(width: 4),
+                    Text(
+                      'No tones detected (${config.methodId.shortName})',
+                      style: TextStyle(fontSize: 9, color: HbkgColors.adaptiveTextSecondary(context)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   // ===========================================================================
   // 2. MAIN 1/3-OCTAVE SPECTRUM CARD WITH TOUCH SCRUBBER
   // ===========================================================================
@@ -599,11 +1422,31 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
     required double totalZ,
     required double totalC,
     required double totalA,
+    required double capTotalZ,
+    required double capTotalC,
+    required double capTotalA,
+    int? autoPeakIndex,
+    TonalAnalysisResult? tonalResult,
+    int? tonalPrimaryIndex,
+    Set<int>? detectedToneIndices,
     required bool isDark,
     required Color accent,
     required bool isLandscape,
   }) {
-    final double minDb = _extendRange ? 0.0 : 10.0;
+    final appState = context.read<AppState>();
+    if (_activeMode == OctavePlotMode.savedTriple &&
+        _loadedSavedMeasurement == null &&
+        appState.activeSavedMeasurement == null) {
+      return _buildEmptySavedCard(context, appState, isDark);
+    }
+    if (_activeMode == OctavePlotMode.measuringDual &&
+        !appState.slmState.isMeasuring &&
+        !appState.slmState.isPaused &&
+        !(widget.customData?.hasLaeqMeas ?? appState.latestData.hasLaeqMeas)) {
+      return _buildEmptyMeasuringCard(context, appState, isDark);
+    }
+
+    final double minDb = _extendRange ? -40.0 : 10.0;
     final double maxDb = _extendRange ? 140.0 : 90.0;
     final double rangeDb = maxDb - minDb;
 
@@ -622,7 +1465,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                   final totalWidth = constraints.maxWidth;
                   final chartHeight = constraints.maxHeight - 22; // Reserve for X-axis labels
                   const double yAxisWidth = 28.0;
-                  const double totalColWidth = 44.0;
+                  final double totalColWidth = _barStyle == OctaveBarStyle.grouped ? 52.0 : 40.0;
                   final double spectrumWidth = totalWidth - yAxisWidth - totalColWidth - 8.0;
                   final int bandCount = frequencies.length;
                   final double bandWidth = spectrumWidth / bandCount;
@@ -634,7 +1477,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                     onTapDown: (details) => _handleScrubGesture(details.localPosition.dx, yAxisWidth, bandWidth, bandCount),
                     child: Stack(
                       children: [
-                        // Layer 1: Background Grid Lines (10-90 dB or 0-140 dB)
+                        // Layer 1: Background Grid Lines (10-90 dB or -40 to 140 dB)
                         Positioned.fill(
                           bottom: 22,
                           child: _buildGridLines(minDb, maxDb, isDark),
@@ -658,9 +1501,10 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: List.generate(bandCount, (idx) {
-                              final double valZ = (_activeMode == OctavePlotMode.measuringDual || _activeMode == OctavePlotMode.savedTriple) ? cumulZ[idx] : liveZ[idx];
-                              final double valC = (_activeMode == OctavePlotMode.measuringDual || _activeMode == OctavePlotMode.savedTriple) ? cumulC[idx] : liveC[idx];
-                              final double valA = (_activeMode == OctavePlotMode.measuringDual || _activeMode == OctavePlotMode.savedTriple) ? cumulA[idx] : liveA[idx];
+                              final isMeasuring = _activeMode == OctavePlotMode.measuringDual;
+                              final double valZ = (isMeasuring || _activeMode == OctavePlotMode.savedTriple) ? cumulZ[idx] : liveZ[idx];
+                              final double valC = (isMeasuring || _activeMode == OctavePlotMode.savedTriple) ? cumulC[idx] : liveC[idx];
+                              final double valA = (isMeasuring || _activeMode == OctavePlotMode.savedTriple) ? cumulA[idx] : liveA[idx];
 
                               final isHovered = _scrubbedIndex == idx;
 
@@ -672,13 +1516,19 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                                     valZ: _weightZ ? valZ : 0.0,
                                     valC: _weightC ? valC : 0.0,
                                     valA: _weightA ? valA : 0.0,
+                                    capZ: _weightZ ? liveZ[idx] : 0.0,
+                                    capC: _weightC ? liveC[idx] : 0.0,
+                                    capA: _weightA ? liveA[idx] : 0.0,
                                     valL10: _showL10 ? pL10[idx] : 0.0,
                                     valL50: _showL50 ? pL50[idx] : 0.0,
                                     valL90: _showL90 ? pL90[idx] : 0.0,
                                     minDb: minDb,
                                     rangeDb: rangeDb,
                                     isHovered: isHovered,
+                                    isHighestPeak: appState.bandSelectionMode == FrequencyBandSelectionMode.dominant && autoPeakIndex == idx,
+                                    isToneDetected: appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection && (detectedToneIndices?.contains(idx) ?? false),
                                     isDark: isDark,
+                                    showCaps: isMeasuring,
                                   ),
                                 ),
                               );
@@ -697,6 +1547,24 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                               decoration: BoxDecoration(
                                 color: Colors.amberAccent.withValues(alpha: 0.22),
                                 border: Border.all(color: Colors.amberAccent, width: 1.2),
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                          ),
+                        if (appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection &&
+                            tonalPrimaryIndex != null &&
+                            tonalPrimaryIndex >= 0 &&
+                            tonalPrimaryIndex < bandCount &&
+                            tonalPrimaryIndex != _scrubbedIndex)
+                          Positioned(
+                            left: yAxisWidth + (tonalPrimaryIndex * bandWidth),
+                            top: 0,
+                            bottom: 22,
+                            width: max(bandWidth, 2.0),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: Colors.purpleAccent.withValues(alpha: 0.18),
+                                border: Border.all(color: Colors.purpleAccent.withValues(alpha: 0.8), width: 1.2),
                                 borderRadius: BorderRadius.circular(2),
                               ),
                             ),
@@ -728,10 +1596,14 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                                 totalZ: _weightZ ? totalZ : 0.0,
                                 totalC: _weightC ? totalC : 0.0,
                                 totalA: _weightA ? totalA : 0.0,
+                                capTotalZ: _weightZ ? capTotalZ : 0.0,
+                                capTotalC: _weightC ? capTotalC : 0.0,
+                                capTotalA: _weightA ? capTotalA : 0.0,
                                 minDb: minDb,
                                 rangeDb: rangeDb,
                                 isHovered: _scrubbedIndex != null && _scrubbedIndex! < 0,
                                 isDark: isDark,
+                                showCaps: _activeMode == OctavePlotMode.measuringDual,
                               ),
                             ),
                           ),
@@ -765,10 +1637,378 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                             ),
                           ),
                         ),
+
+                        // Layer 8: Floating Cursor & Tonal Details Box (Portrait / Embedded)
+                        if (!isLandscape) ...[
+                          Builder(
+                            builder: (context) {
+                              final int? manualIdx = _scrubbedIndex;
+                              final bool isToneMode = appState.bandSelectionMode == FrequencyBandSelectionMode.toneDetection;
+                              final bool isDominantMode = appState.bandSelectionMode == FrequencyBandSelectionMode.dominant;
+                              final int? autoIdx = isToneMode
+                                  ? tonalPrimaryIndex
+                                  : (isDominantMode ? autoPeakIndex : null);
+
+                              if (manualIdx == null && autoIdx == null && !isToneMode) return const SizedBox.shrink();
+
+                              final bool hasDistinctManualSelection =
+                                  manualIdx != null && (isToneMode || (autoIdx != null && manualIdx != autoIdx));
+
+                              // Dodging Logic:
+                              // Priority 1: Dodge manual selection cursor first
+                              // Priority 2: Dodge auto tone/peak second (when manual cursor is absent)
+                              // Both if possible (when both are on the same half, both are dodged simultaneously!)
+                              final bool flipToLeft;
+                              if (manualIdx != null) {
+                                if (manualIdx < 0) {
+                                  // Broadband total column is on the far right, so flip to left
+                                  flipToLeft = true;
+                                } else {
+                                  flipToLeft = manualIdx > (bandCount * 0.5);
+                                }
+                              } else if (autoIdx != null) {
+                                flipToLeft = autoIdx > (bandCount * 0.5);
+                              } else {
+                                flipToLeft = false;
+                              }
+
+                              final isMeasuring = _activeMode == OctavePlotMode.measuringDual;
+                              final isCumulative = isMeasuring || _activeMode == OctavePlotMode.savedTriple;
+                              final String metricSuffix = _activeMode == OctavePlotMode.liveSingle
+                                  ? (_showLeq ? 'eq,t' : _timeSelectionSuffix())
+                                  : 'eq';
+
+                              final double maxCardWidth = hasDistinctManualSelection
+                                  ? ((spectrumWidth - 4.0) / 2).clamp(95.0, 140.0)
+                                  : 165.0;
+
+                              Widget? manualCard;
+                              if (manualIdx != null) {
+                                final bool isTotal = manualIdx < 0;
+                                final String title = isTotal
+                                    ? (manualIdx == -1
+                                        ? 'Total A-Weighted'
+                                        : (manualIdx == -2
+                                            ? 'Total C-Weighted'
+                                            : (manualIdx == -3 ? 'Total Z-Weighted' : 'Total Broadband')))
+                                    : 'Cursor: ${frequencies[manualIdx]} Hz';
+                                final double vZ = isTotal ? totalZ : (isCumulative ? cumulZ[manualIdx] : liveZ[manualIdx]);
+                                final double vC = isTotal ? totalC : (isCumulative ? cumulC[manualIdx] : liveC[manualIdx]);
+                                final double vA = isTotal ? totalA : (isCumulative ? cumulA[manualIdx] : liveA[manualIdx]);
+
+                                manualCard = _buildMobileFloatingInfoCard(
+                                  context: context,
+                                  title: title,
+                                  accentColor: const Color(0xFFF59E0B),
+                                  isDark: isDark,
+                                  maxWidth: maxCardWidth,
+                                  valZ: vZ,
+                                  valC: vC,
+                                  valA: vA,
+                                  metricSuffix: metricSuffix,
+                                  isBroadband: isTotal,
+                                  showClose: true,
+                                  onClose: () {
+                                    HapticFeedback.lightImpact();
+                                    setState(() => _scrubbedIndex = null);
+                                  },
+                                );
+                              }
+
+                              Widget? autoCard;
+                              if (autoIdx != null && autoIdx >= 0 && autoIdx < bandCount) {
+                                final inspectHz = TonalFrequencies.parseLabelToHz(frequencies[autoIdx]);
+                                final matchedTone = tonalResult?.detections.cast<TonalDetectionFeature?>().firstWhere(
+                                  (d) => d?.primaryHz == inspectHz,
+                                  orElse: () => null,
+                                );
+                                final String title = isToneMode
+                                    ? 'Tone: ${frequencies[autoIdx]} Hz'
+                                    : 'Peak: ${frequencies[autoIdx]} Hz';
+                                final Color accentColor = isToneMode ? Colors.purpleAccent : const Color(0xFF38BDF8);
+                                final double vZ = isCumulative ? cumulZ[autoIdx] : liveZ[autoIdx];
+                                final double vC = isCumulative ? cumulC[autoIdx] : liveC[autoIdx];
+                                final double vA = isCumulative ? cumulA[autoIdx] : liveA[autoIdx];
+
+                                final bool canClose = manualIdx != null && manualIdx == autoIdx;
+
+                                autoCard = _buildMobileFloatingInfoCard(
+                                  context: context,
+                                  title: title,
+                                  accentColor: accentColor,
+                                  isDark: isDark,
+                                  maxWidth: maxCardWidth,
+                                  valZ: vZ,
+                                  valC: vC,
+                                  valA: vA,
+                                  metricSuffix: metricSuffix,
+                                  isBroadband: false,
+                                  isTone: isToneMode,
+                                  isAutoPeak: isDominantMode,
+                                  matchedTone: matchedTone,
+                                  showClose: canClose,
+                                  onClose: canClose
+                                      ? () {
+                                          HapticFeedback.lightImpact();
+                                          setState(() => _scrubbedIndex = null);
+                                        }
+                                      : null,
+                                );
+                              } else if (isToneMode) {
+                                autoCard = _buildMobileFloatingInfoCard(
+                                  context: context,
+                                  title: 'Tone Detection',
+                                  statusSubtitle: 'No tone detected',
+                                  accentColor: Colors.purpleAccent,
+                                  isDark: isDark,
+                                  maxWidth: maxCardWidth,
+                                  valZ: totalZ,
+                                  valC: totalC,
+                                  valA: totalA,
+                                  metricSuffix: metricSuffix,
+                                  isBroadband: true,
+                                  isTone: true,
+                                  showClose: false,
+                                );
+                              }
+
+                              Widget content;
+                              if (hasDistinctManualSelection) {
+                                if (appState.frequencyTonalCardLayout == FrequencyTonalCardLayout.twoRow) {
+                                  content = Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      ?manualCard,
+                                      const SizedBox(height: 3.0),
+                                      ?autoCard,
+                                    ],
+                                  );
+                                } else {
+                                  content = Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      ?manualCard,
+                                      const SizedBox(width: 4.0),
+                                      ?autoCard,
+                                    ],
+                                  );
+                                }
+                              } else {
+                                content = manualCard ?? autoCard ?? const SizedBox.shrink();
+                              }
+
+                              return Positioned(
+                                top: 6.0,
+                                left: flipToLeft ? (yAxisWidth + 4.0) : null,
+                                right: flipToLeft ? null : (totalColWidth + 6.0),
+                                child: IgnorePointer(
+                                  ignoring: false,
+                                  child: content,
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                       ],
                     ),
                   );
                 },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileFloatingInfoCard({
+    required BuildContext context,
+    required String title,
+    required Color accentColor,
+    required bool isDark,
+    required double maxWidth,
+    required double valZ,
+    required double valC,
+    required double valA,
+    required String metricSuffix,
+    bool isBroadband = false,
+    String? statusSubtitle,
+    bool isTone = false,
+    bool isAutoPeak = false,
+    TonalDetectionFeature? matchedTone,
+    bool showClose = false,
+    VoidCallback? onClose,
+  }) {
+    return Container(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4.5),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xF2111827) : const Color(0xF8FFFFFF),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: accentColor.withValues(alpha: 0.9),
+          width: 1.2,
+        ),
+        boxShadow: const [
+          BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 5.5,
+                height: 5.5,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: accentColor,
+                ),
+              ),
+              const SizedBox(width: 3.5),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 9.0,
+                    fontWeight: FontWeight.bold,
+                    color: isTone
+                        ? Colors.purpleAccent
+                        : (isAutoPeak ? const Color(0xFF38BDF8) : HbkgColors.adaptiveTextPrimary(context)),
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                ),
+              ),
+              if (showClose && onClose != null)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onClose,
+                  child: const Padding(
+                    padding: EdgeInsets.only(left: 2),
+                    child: Icon(Icons.close, size: 11, color: Colors.grey),
+                  ),
+                ),
+            ],
+          ),
+          if (statusSubtitle != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 1.0, bottom: 1.0),
+              child: Text(
+                statusSubtitle,
+                style: TextStyle(
+                  fontSize: 7.5,
+                  fontStyle: FontStyle.italic,
+                  color: isDark ? Colors.white60 : const Color(0xFF64748B),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+          // Indicator Badge distinguishing Total Broadband vs 1/3-Octave Single Band
+          Container(
+            margin: const EdgeInsets.only(top: 1.5, bottom: 2.5),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            decoration: BoxDecoration(
+              color: isDark ? Colors.white12 : Colors.black.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(3),
+            ),
+            child: Text(
+              isBroadband ? 'TOTAL BROADBAND' : '1/3-OCTAVE BAND',
+              style: TextStyle(
+                fontSize: 7.5,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.3,
+                color: isDark ? Colors.white70 : const Color(0xFF475569),
+              ),
+            ),
+          ),
+          const SizedBox(height: 1),
+          if (_weightZ)
+            _buildMobileCursorMetricRow('${isBroadband ? "Total " : "Band "}LZ$metricSuffix', valZ, _resolveColor('Z'), isDark),
+          if (_weightC)
+            _buildMobileCursorMetricRow(
+              '${isBroadband ? "Total " : "Band "}LC$metricSuffix',
+              valC,
+              _resolveColor('C'),
+              isDark,
+              statusText: (valC <= 0 && _activeMode == OctavePlotMode.savedTriple) ? '--- (Disabled)' : null,
+            ),
+          if (_weightA)
+            _buildMobileCursorMetricRow('${isBroadband ? "Total " : "Band "}LA$metricSuffix', valA, _resolveColor('A'), isDark),
+          if (isTone && matchedTone != null) ...[
+            const SizedBox(height: 2),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
+              decoration: BoxDecoration(
+                color: Colors.purple.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(3),
+                border: Border.all(color: Colors.purpleAccent, width: 0.6),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Tone: ${matchedTone.primaryLevelDb.toStringAsFixed(1)} dB',
+                    style: const TextStyle(
+                      fontSize: 8.0,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.purpleAccent,
+                    ),
+                  ),
+                  Text(
+                    'L: ${matchedTone.leftGapDb != null ? "+${matchedTone.leftGapDb!.toStringAsFixed(1)}" : "---"} | R: ${matchedTone.rightGapDb != null ? "+${matchedTone.rightGapDb!.toStringAsFixed(1)}" : "---"} dB',
+                    style: TextStyle(
+                      fontSize: 7.5,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white70 : const Color(0xFF334155),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileCursorMetricRow(String label, double val, Color color, bool isDark, {String? statusText}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 0.5),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 4.5,
+              height: 4.5,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+            ),
+            const SizedBox(width: 3),
+            Text(
+              '$label: ',
+              style: TextStyle(
+                fontSize: 8.5,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+            Text(
+              statusText ?? (val > 0 ? '${val.toStringAsFixed(1)} dB' : '--- dB'),
+              style: TextStyle(
+                fontSize: 8.5,
+                fontWeight: FontWeight.bold,
+                color: isDark ? Colors.white : const Color(0xFF0F172A),
               ),
             ),
           ],
@@ -798,7 +2038,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
   }
 
   // ===========================================================================
-  // BAR DRAWING ENGINE (OVERLAPPING VS GROUPED + INVERSION HANDLING)
+  // BAR DRAWING ENGINE (OVERLAPPING VS GROUPED + INVERSION HANDLING + CAPS)
   // ===========================================================================
 
   Widget _buildContextAwareBar({
@@ -806,26 +2046,41 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
     required double valZ,
     required double valC,
     required double valA,
+    required double capZ,
+    required double capC,
+    required double capA,
     required double valL10,
     required double valL50,
     required double valL90,
     required double minDb,
     required double rangeDb,
     required bool isHovered,
+    bool isHighestPeak = false,
+    bool isToneDetected = false,
     required bool isDark,
+    bool showCaps = false,
   }) {
     final List<(double val, Color col, String label)> activeBars = [];
-    if (_weightZ && valZ > 0) activeBars.add((valZ, _resolveColor('Z'), 'Z'));
-    if (_weightC && valC > 0) activeBars.add((valC, _resolveColor('C'), 'C'));
-    if (_weightA && valA > 0) activeBars.add((valA, _resolveColor('A'), 'A'));
+    if (_weightZ && valZ > minDb) activeBars.add((valZ, _resolveColor('Z'), 'Z'));
+    if (_weightC && valC > minDb) activeBars.add((valC, _resolveColor('C'), 'C'));
+    if (_weightA && valA > minDb) activeBars.add((valA, _resolveColor('A'), 'A'));
 
-    if (_showL10 && valL10 > 0) activeBars.add((valL10, Colors.purpleAccent, 'L10'));
-    if (_showL50 && valL50 > 0) activeBars.add((valL50, Colors.tealAccent, 'L50'));
-    if (_showL90 && valL90 > 0) activeBars.add((valL90, Colors.amberAccent, 'L90'));
+    if (_showL10 && valL10 > minDb) activeBars.add((valL10, Colors.purpleAccent, 'L10'));
+    if (_showL50 && valL50 > minDb) activeBars.add((valL50, Colors.tealAccent, 'L50'));
+    if (_showL90 && valL90 > minDb) activeBars.add((valL90, Colors.amberAccent, 'L90'));
 
-    if (activeBars.isEmpty) {
+    final List<(double val, Color col, String label)> activeCaps = [];
+    if (showCaps) {
+      if (_weightZ && capZ > minDb) activeCaps.add((capZ, _resolveCapColor('Z', isDark), 'Z_cap'));
+      if (_weightC && capC > minDb) activeCaps.add((capC, _resolveCapColor('C', isDark), 'C_cap'));
+      if (_weightA && capA > minDb) activeCaps.add((capA, _resolveCapColor('A', isDark), 'A_cap'));
+    }
+
+    if (activeBars.isEmpty && activeCaps.isEmpty) {
       return const SizedBox();
     }
+
+    Widget barsWidget;
 
     if (_barStyle == OctaveBarStyle.overlapping) {
       // Overlapping order: Z behind (1), C middle (2), A on top (3)
@@ -842,8 +2097,13 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
       final sorted = List.of(activeBars)..sort((a, b) => orderPriority(a.$3).compareTo(orderPriority(b.$3)));
       final layers = <Widget>[];
 
-      // Detect inversion: A-weighting higher than Z or C (e.g. 2-4 kHz)
-      final isInverted = valA > 0 && ((valZ > 0 && valA > valZ) || (valC > 0 && valA > valC));
+      // Acoustic inversion: A-weighting higher than an active/selected Z or C bar hiding behind it
+      final appState = context.read<AppState>();
+      final hasHiddenWeighting = _weightA && (_weightZ || _weightC);
+      final isInverted = appState.showInversionBorder &&
+          hasHiddenWeighting &&
+          valA > 0 &&
+          ((_weightZ && valZ > 0 && valA > valZ) || (_weightC && valC > 0 && valA > valC));
 
       for (final bar in sorted) {
         final fraction = ((bar.$1 - minDb) / rangeDb).clamp(0.01, 1.0);
@@ -862,7 +2122,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                   color: (isFrontLayer && isInverted)
                       ? Colors.yellowAccent // Contrasting highlight for inverted peak
                       : (isHovered ? Colors.white : Colors.black26),
-                  width: (isFrontLayer && isInverted) ? 1.5 : (isHovered ? 1.0 : 0.5),
+                  width: (isFrontLayer && isInverted) ? 1.0 : (isHovered ? 1.0 : 0.5),
                 ),
               ),
             ),
@@ -870,13 +2130,13 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
         );
       }
 
-      return Stack(
+      barsWidget = Stack(
         alignment: Alignment.bottomCenter,
         children: layers,
       );
     } else {
       // Grouped bars: Side-by-side
-      return Row(
+      barsWidget = Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: activeBars.map((bar) {
           final fraction = ((bar.$1 - minDb) / rangeDb).clamp(0.01, 1.0);
@@ -897,26 +2157,95 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
         }).toList(),
       );
     }
+
+    if (isToneDetected) {
+      final toneBorderColor = isDark ? Colors.white : Colors.black;
+      barsWidget = Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: toneBorderColor, width: 3.0),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
+        ),
+        child: barsWidget,
+      );
+    } else if (isHighestPeak) {
+      final peakColor = isDark ? HbkgColors.peakBorderDark : HbkgColors.peakBorderLight;
+      barsWidget = Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: peakColor, width: 2.0),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
+        ),
+        child: barsWidget,
+      );
+    }
+
+    if (activeCaps.isNotEmpty) {
+      final capWidgets = <Widget>[];
+      for (final cap in activeCaps) {
+        final capFrac = ((cap.$1 - minDb) / rangeDb).clamp(0.01, 1.0);
+        capWidgets.add(
+          FractionallySizedBox(
+            heightFactor: capFrac,
+            widthFactor: 1.0,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: Container(
+                height: 2.2,
+                decoration: BoxDecoration(
+                  color: cap.$2,
+                  borderRadius: BorderRadius.circular(1.0),
+                  border: Border.all(color: isDark ? Colors.white70 : Colors.black45, width: 0.5),
+                  boxShadow: const [
+                    BoxShadow(color: Colors.black45, blurRadius: 1.0, offset: Offset(0, 1)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+      return Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          barsWidget,
+          ...capWidgets,
+        ],
+      );
+    }
+
+    return barsWidget;
   }
 
   Widget _buildTotalBroadbandColumn({
     required double totalZ,
     required double totalC,
     required double totalA,
+    required double capTotalZ,
+    required double capTotalC,
+    required double capTotalA,
     required double minDb,
     required double rangeDb,
     required bool isHovered,
     required bool isDark,
+    bool showCaps = false,
   }) {
     final List<(double val, Color col, String lbl)> items = [];
-    if (_weightZ && totalZ > 0) items.add((totalZ, _resolveColor('Z'), 'Z'));
-    if (_weightC && totalC > 0) items.add((totalC, _resolveColor('C'), 'C'));
-    if (_weightA && totalA > 0) items.add((totalA, _resolveColor('A'), 'A'));
+    if (_weightZ && totalZ > minDb) items.add((totalZ, _resolveColor('Z'), 'Z'));
+    if (_weightC && totalC > minDb) items.add((totalC, _resolveColor('C'), 'C'));
+    if (_weightA && totalA > minDb) items.add((totalA, _resolveColor('A'), 'A'));
 
-    if (items.isEmpty) return const SizedBox();
+    final List<(double val, Color col, String lbl)> caps = [];
+    if (showCaps) {
+      if (_weightZ && capTotalZ > minDb) caps.add((capTotalZ, _resolveCapColor('Z', isDark), 'Z_cap'));
+      if (_weightC && capTotalC > minDb) caps.add((capTotalC, _resolveCapColor('C', isDark), 'C_cap'));
+      if (_weightA && capTotalA > minDb) caps.add((capTotalA, _resolveCapColor('A', isDark), 'A_cap'));
+    }
+
+    if (items.isEmpty && caps.isEmpty) return const SizedBox();
+
+    Widget barsWidget;
 
     if (_barStyle == OctaveBarStyle.grouped) {
-      // Grouped style: 3 separate columns for A, C, Z totals within the identical Total width, no gap between them
+      // Grouped style: separate columns for A, C, Z totals within the identical Total width, no gap between them
       int groupedOrder(String lbl) {
         if (lbl == 'Z') return 1;
         if (lbl == 'C') return 2;
@@ -924,7 +2253,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
       }
       final groupedItems = List.of(items)..sort((a, b) => groupedOrder(a.$3).compareTo(groupedOrder(b.$3)));
 
-      return Row(
+      barsWidget = Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: groupedItems.map((item) {
           final fraction = ((item.$1 - minDb) / rangeDb).clamp(0.01, 1.0);
@@ -946,38 +2275,83 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
           );
         }).toList(),
       );
+    } else {
+      // Overlapping broadband total (default: Z behind, C middle, A on top)
+      int orderPriority(String lbl) {
+        if (lbl == 'Z') return 1;
+        if (lbl == 'C') return 2;
+        return 3;
+      }
+
+      final sorted = List.of(items)..sort((a, b) => orderPriority(a.$3).compareTo(orderPriority(b.$3)));
+      final appState = context.read<AppState>();
+      final hasHiddenWeighting = _weightA && (_weightZ || _weightC);
+      final isInverted = appState.showInversionBorder &&
+          hasHiddenWeighting &&
+          totalA > 0 &&
+          ((_weightZ && totalZ > 0 && totalA > totalZ) || (_weightC && totalC > 0 && totalA > totalC));
+
+      barsWidget = Stack(
+        alignment: Alignment.bottomCenter,
+        children: sorted.map((item) {
+          final fraction = ((item.$1 - minDb) / rangeDb).clamp(0.01, 1.0);
+          final isFrontLayer = item.$3 == 'A';
+          return FractionallySizedBox(
+            heightFactor: fraction,
+            widthFactor: 1.0,
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              decoration: BoxDecoration(
+                color: item.$2,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
+                border: Border.all(
+                  color: (isFrontLayer && isInverted)
+                      ? Colors.yellowAccent
+                      : (isHovered ? Colors.amberAccent : Colors.black26),
+                  width: (isFrontLayer && isInverted) ? 1.0 : (isHovered ? 1.2 : 0.5),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      );
     }
 
-    // Overlapping broadband total (default)
-    int orderPriority(String lbl) {
-      if (lbl == 'Z') return 1;
-      if (lbl == 'C') return 2;
-      return 3;
-    }
-
-    final sorted = List.of(items)..sort((a, b) => orderPriority(a.$3).compareTo(orderPriority(b.$3)));
-
-    return Stack(
-      alignment: Alignment.bottomCenter,
-      children: sorted.map((item) {
-        final fraction = ((item.$1 - minDb) / rangeDb).clamp(0.01, 1.0);
-        return FractionallySizedBox(
-          heightFactor: fraction,
-          widthFactor: 1.0,
-          alignment: Alignment.bottomCenter,
-          child: Container(
-            decoration: BoxDecoration(
-              color: item.$2,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
-              border: Border.all(
-                color: isHovered ? Colors.amberAccent : Colors.black26,
-                width: isHovered ? 1.2 : 0.5,
+    if (caps.isNotEmpty) {
+      final capWidgets = <Widget>[];
+      for (final cap in caps) {
+        final capFrac = ((cap.$1 - minDb) / rangeDb).clamp(0.01, 1.0);
+        capWidgets.add(
+          FractionallySizedBox(
+            heightFactor: capFrac,
+            widthFactor: 1.0,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: Container(
+                height: 2.2,
+                decoration: BoxDecoration(
+                  color: cap.$2,
+                  borderRadius: BorderRadius.circular(1.0),
+                  border: Border.all(color: isDark ? Colors.white70 : Colors.black45, width: 0.5),
+                  boxShadow: const [
+                    BoxShadow(color: Colors.black45, blurRadius: 1.0, offset: Offset(0, 1)),
+                  ],
+                ),
               ),
             ),
           ),
         );
-      }).toList(),
-    );
+      }
+      return Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          barsWidget,
+          ...capWidgets,
+        ],
+      );
+    }
+
+    return barsWidget;
   }
 
   // ===========================================================================
@@ -985,7 +2359,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
   // ===========================================================================
 
   Widget _buildGridLines(double minDb, double maxDb, bool isDark) {
-    final steps = _extendRange ? [140, 120, 100, 80, 60, 40, 20, 0] : [90, 80, 70, 60, 50, 40, 30, 20, 10];
+    final steps = _extendRange ? [140, 120, 100, 80, 60, 40, 20, 0, -20, -40] : [90, 80, 70, 60, 50, 40, 30, 20, 10];
     return Column(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: steps.map((_) {
@@ -998,7 +2372,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
   }
 
   Widget _buildYAxisLabels(double minDb, double maxDb, bool isDark) {
-    final steps = _extendRange ? [140, 120, 100, 80, 60, 40, 20, 0] : [90, 80, 70, 60, 50, 40, 30, 20, 10];
+    final steps = _extendRange ? [140, 120, 100, 80, 60, 40, 20, 0, -20, -40] : [90, 80, 70, 60, 50, 40, 30, 20, 10];
     return Column(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1029,20 +2403,29 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
             }
 
             return Expanded(
-              child: shouldShow
-                  ? Center(
-                      child: Text(
-                        freq,
-                        style: TextStyle(
-                          fontSize: isLandscape ? 8.5 : 7.5,
-                          fontWeight: FontWeight.w600,
-                          color: isDark ? Colors.white54 : const Color(0xFF64748B),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _scrubbedIndex = idx);
+                },
+                child: shouldShow
+                    ? Center(
+                        child: Text(
+                          freq,
+                          style: TextStyle(
+                            fontSize: isLandscape ? 8.5 : 7.5,
+                            fontWeight: _scrubbedIndex == idx ? FontWeight.bold : FontWeight.w600,
+                            color: _scrubbedIndex == idx
+                                ? Colors.amberAccent
+                                : (isDark ? Colors.white54 : const Color(0xFF64748B)),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.visible,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.visible,
-                      ),
-                    )
-                  : const SizedBox(),
+                      )
+                    : const SizedBox(),
+              ),
             );
           }),
         );
@@ -1061,7 +2444,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
     Color accent,
   ) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF131B2A) : Colors.white,
         border: Border(
@@ -1084,13 +2467,24 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                   ),
                   child: Row(
                     children: [
-                      _buildModeSegment(OctavePlotMode.liveSingle, 'Live', isDark),
-                      _buildModeSegment(OctavePlotMode.measuringDual, 'Measuring', isDark),
-                      _buildModeSegment(OctavePlotMode.savedTriple, 'Saved', isDark),
+                      _buildModeSegment(OctavePlotMode.liveSingle, 'Live', isDark, appState),
+                      _buildModeSegment(OctavePlotMode.measuringDual, 'Measuring', isDark, appState),
+                      _buildModeSegment(OctavePlotMode.savedTriple, 'Saved', isDark, appState),
                     ],
                   ),
                 ),
               ),
+
+              if (_activeMode == OctavePlotMode.measuringDual) ...[
+                const SizedBox(width: 6),
+                IconButton.filledTonal(
+                  icon: const Icon(Icons.folder_open, size: 18),
+                  tooltip: 'Open Saved Measurement',
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  padding: EdgeInsets.zero,
+                  onPressed: () => _showSavedPickerOptions(context, appState),
+                ),
+              ],
 
               const SizedBox(width: 8),
 
@@ -1118,88 +2512,312 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
 
           const SizedBox(height: 8),
 
-          // Row 2: Weighting Chips (Z, C, A) + Metric Switch (Leq vs L)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              // Weighting Chips: Z (default), C, A
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _buildWeightingCheckboxChip('Z', _weightZ, (v) => setState(() => _weightZ = v), _resolveColor('Z')),
-                  const SizedBox(width: 4),
-                  _buildWeightingCheckboxChip('C', _weightC, (v) => setState(() => _weightC = v), _resolveColor('C')),
-                  const SizedBox(width: 4),
-                  _buildWeightingCheckboxChip('A', _weightA, (v) => setState(() => _weightA = v), _resolveColor('A')),
-                ],
-              ),
-
-              // Metric Switch: Leq vs L
-              Container(
-                height: 28,
-                decoration: BoxDecoration(
-                  color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Row(
+          // Row 2: Weighting Chips (Z, C, A) + Mini Transport (Lock, Stop, Start/Pause) + Metric Switch (Leq vs L)
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.center,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                // Weighting Chips: Z (default), C, A
+                Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _buildMetricToggleChip('Leq', _showLeq, () {
-                      HapticFeedback.selectionClick();
-                      setState(() {
-                        _showLeq = true;
-                        _showL = false;
-                      });
-                    }),
-                    _buildMetricToggleChip('L', _showL, () {
-                      HapticFeedback.selectionClick();
-                      setState(() {
-                        _showL = true;
-                        _showLeq = false;
-                      });
-                    }),
+                    _buildWeightingCheckboxChip('Z', _weightZ, (v) => setState(() => _weightZ = v), _resolveColor('Z')),
+                    const SizedBox(width: 4),
+                    _buildWeightingCheckboxChip('C', _weightC, (v) => setState(() => _weightC = v), _resolveColor('C')),
+                    const SizedBox(width: 4),
+                    _buildWeightingCheckboxChip('A', _weightA, (v) => setState(() => _weightA = v), _resolveColor('A')),
                   ],
                 ),
-              ),
+                const SizedBox(width: 6),
 
-              // Time Selection (Fast / Slow / Impulse)
-              if (_showL)
-                DropdownButtonHideUnderline(
-                  child: DropdownButton<OctaveTimeSelection>(
-                    value: _timeSelection,
-                    isDense: true,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                // Center: Small Buttons to Lock/Unlock (Arm), Stop, Start/Pause
+                _buildMiniTransportButtons(context, appState),
+                const SizedBox(width: 6),
+
+                // Metric Switch: Leq vs L
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildMetricToggleChip('Leq', _showLeq, () {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              _showLeq = true;
+                              _showL = false;
+                            });
+                          }),
+                          _buildMetricToggleChip('L', _showL, () {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              _showL = true;
+                              _showLeq = false;
+                            });
+                          }),
+                        ],
+                      ),
                     ),
-                    items: const [
-                      DropdownMenuItem(value: OctaveTimeSelection.fast, child: Text('Fast (F)')),
-                      DropdownMenuItem(value: OctaveTimeSelection.slow, child: Text('Slow (S)')),
-                      DropdownMenuItem(value: OctaveTimeSelection.impulse, child: Text('Impulse (I)')),
+
+                    // Time Selection (Fast / Slow / Impulse)
+                    if (_showL) ...[
+                      const SizedBox(width: 4),
+                      DropdownButtonHideUnderline(
+                        child: DropdownButton<OctaveTimeSelection>(
+                          value: _timeSelection,
+                          isDense: true,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? Colors.white : const Color(0xFF0F172A),
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: OctaveTimeSelection.fast, child: Text('F')),
+                            DropdownMenuItem(value: OctaveTimeSelection.slow, child: Text('S')),
+                            DropdownMenuItem(value: OctaveTimeSelection.impulse, child: Text('I')),
+                          ],
+                          onChanged: (val) {
+                            if (val != null) setState(() => _timeSelection = val);
+                          },
+                        ),
+                      ),
                     ],
-                    onChanged: (val) {
-                      if (val != null) setState(() => _timeSelection = val);
-                    },
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          // Bottom Section: Location & SLM Hardware GNSS with Precision
+          _buildMobileGpsBar(context, appState, isDark),
+        ],
+      ),
+    );
+  }
+
+  bool _showMobileGpsDetails = false;
+
+  Widget _buildMobileGpsBar(BuildContext context, AppState appState, bool isDark) {
+    final about = appState.slmAboutData ?? SlmAboutData.empty;
+    final gpsState = appState.gpsIntegrationState;
+    final hasFix = gpsState.hasValidCoordinates;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          onTap: () => setState(() => _showMobileGpsDetails = !_showMobileGpsDetails),
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.03),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: isDark ? Colors.white10 : Colors.black12),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  hasFix ? Icons.gps_fixed : Icons.gps_not_fixed,
+                  size: 13,
+                  color: hasFix ? Colors.green[400] : Colors.amber,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  hasFix
+                      ? '${about.formattedLatitude}, ${about.formattedLongitude}'
+                      : 'GNSS: Awaiting Fix',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontFamily: hasFix ? 'monospace' : null,
+                    fontWeight: FontWeight.bold,
+                    color: hasFix ? (isDark ? Colors.green[300] : Colors.green[800]) : Colors.amber,
                   ),
                 ),
-            ],
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: (hasFix ? Colors.green : Colors.amber).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: Text(
+                    about.formattedPrecision,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.bold,
+                      color: hasFix ? Colors.green[400] : Colors.amber,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  _showMobileGpsDetails ? 'Hide' : 'Details',
+                  style: TextStyle(fontSize: 9.5, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+                ),
+                Icon(
+                  _showMobileGpsDetails ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                  size: 14,
+                  color: Colors.grey,
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_showMobileGpsDetails) ...[
+          const SizedBox(height: 6),
+          const SlmHardwareGpsCard(
+            isCompact: true,
+            showAllAboutData: false,
+            title: 'FREQUENCY LOCATION & GPS',
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildMiniTransportButtons(BuildContext context, AppState appState) {
+    final isArmed = appState.isKeypadArmed;
+    final isMeasuring = appState.slmState.isMeasuring || appState.slmState == SlmMeasurementState.running;
+    final isPaused = appState.slmState.isPaused;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      decoration: BoxDecoration(
+        color: Theme.of(context).brightness == Brightness.dark ? Colors.white10 : const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 1. Lock / Arm
+          InkWell(
+            onTap: () {
+              if (appState.isKeypadArmed) {
+                appState.disarmKeypad();
+                StorageService.showNotification(context, 'Keypad locked');
+              } else {
+                appState.armKeypad();
+                StorageService.showNotification(context, 'Keypad armed', color: Colors.greenAccent);
+              }
+            },
+            borderRadius: BorderRadius.circular(4),
+            child: Padding(
+              padding: const EdgeInsets.all(4.0),
+              child: Icon(
+                isArmed ? Icons.lock_open : Icons.lock,
+                size: 15,
+                color: isArmed ? Colors.greenAccent : Colors.amberAccent,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+
+          // 2. Stop (always clickable when armed)
+          InkWell(
+            onTap: () async {
+              if (!isArmed) {
+                StorageService.showNotification(context, 'Keypad locked. Tap lock icon to arm.');
+                return;
+              }
+              if (isMeasuring || isPaused) {
+                await appState.stopMeasurement();
+                if (context.mounted) {
+                  StorageService.showNotification(context, 'Measurement Stopped', color: Colors.greenAccent);
+                }
+              } else {
+                await appState.stopMeasurement();
+                appState.clearActiveSavedMeasurement();
+                setState(() {
+                  _loadedSavedMeasurement = null;
+                  _activeMode = OctavePlotMode.liveSingle;
+                });
+                if (context.mounted) {
+                  StorageService.showNotification(context, 'Measurement Reset', color: Colors.blueAccent);
+                }
+              }
+            },
+            borderRadius: BorderRadius.circular(4),
+            child: const Padding(
+              padding: EdgeInsets.all(4.0),
+              child: Icon(
+                Icons.stop,
+                size: 16,
+                color: Colors.redAccent,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+
+          // 3. Start / Pause (dynamic 2 modes)
+          InkWell(
+            onTap: () async {
+              if (!isArmed) {
+                StorageService.showNotification(context, 'Keypad locked. Tap lock icon to arm.');
+                return;
+              }
+              await appState.startPauseMeasurement();
+            },
+            borderRadius: BorderRadius.circular(4),
+            child: Padding(
+              padding: const EdgeInsets.all(4.0),
+              child: Icon(
+                isMeasuring ? Icons.pause : Icons.play_arrow,
+                size: 16,
+                color: isMeasuring ? Colors.amberAccent : Colors.greenAccent,
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildModeSegment(OctavePlotMode mode, String label, bool isDark) {
+  Widget _buildModeSegment(OctavePlotMode mode, String label, bool isDark, AppState appState) {
     final isSelected = _activeMode == mode;
+    final isMeasuringOrHasData = appState.slmState.isMeasuring ||
+        appState.slmState == SlmMeasurementState.running ||
+        appState.slmState == SlmMeasurementState.paused ||
+        (widget.customData?.hasLaeqMeas ?? appState.latestData.hasLaeqMeas);
+
+    final isMeasuringDisabled = mode == OctavePlotMode.measuringDual && !isMeasuringOrHasData;
+
     return Expanded(
       child: GestureDetector(
         onTap: () {
           HapticFeedback.selectionClick();
+          if (isMeasuringDisabled) {
+            StorageService.showNotification(
+              context,
+              'No active measurement. Start a measurement to view cumulative spectrum.',
+              icon: Icons.info_outline,
+              color: Colors.amberAccent,
+            );
+            return;
+          }
           setState(() {
             _activeMode = mode;
             _scrubbedIndex = null;
+            if (mode == OctavePlotMode.savedTriple) {
+              if (!appState.tonalSpectrumSource.contains('Total')) {
+                appState.setTonalSpectrumSource('LZeq (Total)');
+              }
+            } else if (appState.tonalSpectrumSource.contains('Total')) {
+              appState.setTonalSpectrumSource('LZeq (1s)');
+            }
           });
+          if (mode == OctavePlotMode.savedTriple && _loadedSavedMeasurement == null && appState.activeSavedMeasurement == null) {
+            _showSavedPickerOptions(context, appState);
+          }
         },
         child: Container(
           decoration: BoxDecoration(
@@ -1212,12 +2830,329 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                color: isSelected ? Colors.white : (isDark ? Colors.white70 : const Color(0xFF64748B)),
+                color: isMeasuringDisabled
+                    ? (isDark ? Colors.white24 : Colors.black26)
+                    : (isSelected ? Colors.white : (isDark ? Colors.white70 : const Color(0xFF64748B))),
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildEmptySavedCard(BuildContext context, AppState appState, bool isDark) {
+    return Card(
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.folder_open_outlined, size: 48, color: HbkgColors.blueSecondary),
+              const SizedBox(height: 12),
+              const Text(
+                'No Saved Measurement Loaded',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Select a measurement file from phone storage or download from connected SLM internal memory.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: HbkgColors.blueSecondary,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Icons.sd_storage_outlined, size: 16),
+                    label: const Text('Open from SLM', style: TextStyle(fontSize: 12)),
+                    onPressed: appState.isConnected
+                        ? () => _showSlmFilePicker(context, appState)
+                        : null,
+                  ),
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Icons.phone_android, size: 16),
+                    label: const Text('Open from Phone', style: TextStyle(fontSize: 12)),
+                    onPressed: () => _pickAndLoadLocalFile(context, appState),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyMeasuringCard(BuildContext context, AppState appState, bool isDark) {
+    return Card(
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.play_circle_outline, size: 48, color: HbkgColors.blueSecondary),
+              const SizedBox(height: 12),
+              const Text(
+                'No Active Measurement Running',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Start a measurement on your sound level meter or remote controls to view cumulative Leq and percentiles.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.green.shade600,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Icons.play_arrow, size: 16),
+                    label: const Text('Start Measurement', style: TextStyle(fontSize: 12)),
+                    onPressed: appState.isKeypadArmed
+                        ? () async {
+                            await appState.startPauseMeasurement();
+                          }
+                        : () {
+                            appState.armKeypad();
+                            StorageService.showNotification(context, 'Keypad armed. Tap again to start.', color: Colors.greenAccent);
+                          },
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Icons.folder_open, size: 16),
+                    label: const Text('Open Saved Measurement', style: TextStyle(fontSize: 12)),
+                    onPressed: () => _showSavedPickerOptions(context, appState),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSavedPickerOptions(BuildContext context, AppState appState) async {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.folder_open, color: HbkgColors.blueSecondary),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text('Load Saved Measurement', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: HbkgColors.blueSecondary.withValues(alpha: 0.15),
+                    child: const Icon(Icons.sd_storage_outlined, color: HbkgColors.blueSecondary),
+                  ),
+                  title: const Text('Open from Connected SLM', style: TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text(
+                    appState.isConnected ? 'Browse internal memory on ${appState.deviceInfo.model}' : 'Offline - Connect to SLM first',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  enabled: appState.isConnected,
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _showSlmFilePicker(context, appState);
+                  },
+                ),
+                const Divider(),
+                ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: Colors.green.withValues(alpha: 0.15),
+                    child: const Icon(Icons.phone_android, color: Colors.green),
+                  ),
+                  title: const Text('Open from Phone / Storage', style: TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: const Text('Browse device files (.bkc, .bkz, .json, .csv)', style: TextStyle(fontSize: 11)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _pickAndLoadLocalFile(context, appState);
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _pickAndLoadLocalFile(BuildContext context, AppState appState) async {
+    final filePath = await StorageService.pickFile(
+      context,
+      initialDirectory: appState.defaultWorkingFolder,
+      filter: 'Measurement Files (*.bkc;*.bkz;*.json;*.csv)|*.bkc;*.bkz;*.json;*.csv|All files (*.*)|*.*',
+    );
+    if (filePath == null) return;
+
+    try {
+      final file = File(filePath);
+      final fileName = file.uri.pathSegments.last;
+      final bytes = await file.readAsBytes();
+      final measurement = SavedOctaveMeasurement.fromBytes(bytes, fileName: fileName);
+
+      setState(() {
+        _loadedSavedMeasurement = measurement;
+        _activeMode = OctavePlotMode.measuringDual;
+      });
+
+      if (context.mounted) {
+        StorageService.showNotification(
+          context,
+          'Loaded $fileName (${measurement.frequencies.length} bands, LAeq: ${measurement.laeq.toStringAsFixed(1)} dB)',
+          icon: Icons.check_circle_outline,
+          color: Colors.greenAccent,
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        StorageService.showNotification(
+          context,
+          'Error opening file: $e',
+          icon: Icons.error_outline,
+          color: Colors.redAccent,
+        );
+      }
+    }
+  }
+
+  Future<void> _showSlmFilePicker(BuildContext context, AppState appState) async {
+    if (!appState.isConnected) {
+      StorageService.showNotification(
+        context,
+        'Instrument is offline. Connect via Connection tab to browse SLM internal memory.',
+        color: Colors.redAccent,
+      );
+      return;
+    }
+
+    if (appState.slmFiles.isEmpty) {
+      await appState.refreshSlmFiles();
+    }
+
+    if (!context.mounted) return;
+
+    final measFiles = appState.slmFiles.where((f) {
+      final n = f.name.toLowerCase();
+      return n.endsWith('.bkc') || n.endsWith('.bkz') || n.endsWith('.json') || n.endsWith('.csv');
+    }).toList();
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        return AlertDialog(
+          title: Row(
+            children: [
+              const Icon(Icons.sd_storage_outlined, color: HbkgColors.blueSecondary),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('Load Measurement from SLM', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              ),
+              IconButton(
+                icon: const Icon(Icons.refresh, size: 18),
+                tooltip: 'Refresh file list',
+                onPressed: () => appState.refreshSlmFiles(),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 400,
+            height: 320,
+            child: measFiles.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.folder_open, size: 48, color: HbkgColors.textMuted),
+                        const SizedBox(height: 10),
+                        Text(
+                          appState.isLoadingSlmFiles ? 'Reading SLM file system...' : 'No measurement files found on SLM.',
+                          style: const TextStyle(fontSize: 13, color: HbkgColors.textMuted),
+                        ),
+                      ],
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: measFiles.length,
+                    separatorBuilder: (c, i) => Divider(height: 1, color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                    itemBuilder: (context, idx) {
+                      final item = measFiles[idx];
+                      return ListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        leading: CircleAvatar(
+                          radius: 16,
+                          backgroundColor: HbkgColors.blueSecondary.withValues(alpha: 0.15),
+                          child: const Icon(Icons.insert_chart_outlined, size: 16, color: HbkgColors.blueSecondary),
+                        ),
+                        title: Text(item.name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                        subtitle: Text(
+                          '${item.durationString != null ? "Dur: ${item.durationString} • " : ""}${item.formattedSize}',
+                          style: TextStyle(fontSize: 11, color: HbkgColors.adaptiveTextSecondary(context)),
+                        ),
+                        trailing: const Icon(Icons.arrow_forward_ios, size: 13),
+                        onTap: () async {
+                          Navigator.of(ctx).pop();
+                          final ok = await appState.loadSlmFileIntoFrequencyAnalysis(context, item);
+                          if (ok) {
+                            setState(() {
+                              _loadedSavedMeasurement = appState.activeSavedMeasurement;
+                              _activeMode = OctavePlotMode.measuringDual;
+                            });
+                          }
+                        },
+                      );
+                    },
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1228,7 +3163,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
         onChanged(!value);
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         decoration: BoxDecoration(
           color: value ? color.withValues(alpha: 0.2) : Colors.transparent,
           borderRadius: BorderRadius.circular(6),
@@ -1268,7 +3203,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
           color: isSelected ? HbkgColors.blueSecondary : Colors.transparent,
           borderRadius: BorderRadius.circular(6),
@@ -1305,6 +3240,13 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
     required double totalZ,
     required double totalC,
     required double totalA,
+    required double capTotalZ,
+    required double capTotalC,
+    required double capTotalA,
+    int? autoPeakIndex,
+    TonalAnalysisResult? tonalResult,
+    int? tonalPrimaryIndex,
+    Set<int>? detectedToneIndices,
     required bool isDark,
     required Color accent,
   }) {
@@ -1329,6 +3271,13 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
               totalZ: totalZ,
               totalC: totalC,
               totalA: totalA,
+              capTotalZ: capTotalZ,
+              capTotalC: capTotalC,
+              capTotalA: capTotalA,
+              autoPeakIndex: autoPeakIndex,
+              tonalResult: tonalResult,
+              tonalPrimaryIndex: tonalPrimaryIndex,
+              detectedToneIndices: detectedToneIndices,
               isDark: isDark,
               accent: accent,
               isLandscape: true,
@@ -1361,6 +3310,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
               totalZ: totalZ,
               totalC: totalC,
               totalA: totalA,
+              tonalResult: tonalResult,
             ),
           ),
         ),
@@ -1409,6 +3359,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
     required double totalZ,
     required double totalC,
     required double totalA,
+    TonalAnalysisResult? tonalResult,
   }) {
     final hasCursor = _scrubbedIndex != null && _scrubbedIndex! >= 0 && _scrubbedIndex! < frequencies.length;
     final title = hasCursor ? '${frequencies[_scrubbedIndex!]} Hz' : 'Total';
@@ -1424,6 +3375,12 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
         ? ((_activeMode == OctavePlotMode.measuringDual || _activeMode == OctavePlotMode.savedTriple) ? cumulA[idx] : liveA[idx])
         : totalA;
 
+    final inspectHz = hasCursor ? TonalFrequencies.parseLabelToHz(frequencies[_scrubbedIndex!]) : null;
+    final matchedTone = tonalResult?.detections.cast<TonalDetectionFeature?>().firstWhere(
+      (d) => d?.primaryHz == inspectHz,
+      orElse: () => null,
+    );
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1435,6 +3392,21 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
         if (_weightZ) Text('Z: ${z > 0 ? z.toStringAsFixed(1) : "---"} dB  ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _resolveColor('Z'))),
         if (_weightC) Text('C: ${c > 0 ? c.toStringAsFixed(1) : "---"} dB  ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _resolveColor('C'))),
         if (_weightA) Text('A: ${a > 0 ? a.toStringAsFixed(1) : "---"} dB', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _resolveColor('A'))),
+        if (matchedTone != null) ...[
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+            decoration: BoxDecoration(
+              color: Colors.purple.withValues(alpha: 0.3),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: Colors.purpleAccent, width: 0.8),
+            ),
+            child: Text(
+              'Tone: ${matchedTone.primaryLevelDb.toStringAsFixed(1)} dB (L: ${matchedTone.leftGapDb != null ? "+${matchedTone.leftGapDb!.toStringAsFixed(1)}" : "---"} | R: ${matchedTone.rightGapDb != null ? "+${matchedTone.rightGapDb!.toStringAsFixed(1)}" : "---"} dB)',
+              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.purpleAccent),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1445,7 +3417,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
 
   void _openTabularDataSheet(BuildContext context, AppState appState, List<String> frequencies) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final (liveZ, liveC, liveA, cumulZ, cumulC, cumulA, pL10, pL50, pL90, _, _, _) =
+    final (liveZ, liveC, liveA, cumulZ, cumulC, cumulA, pL10, pL50, pL90, _, _, _, _, _, _) =
         _extractSpectrumData(appState, frequencies);
 
     showModalBottomSheet(
@@ -1609,7 +3581,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                       // Setting 1: Extended dB Range Toggle
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Extended dB Range (0–140 dB)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        title: const Text('Extended dB Range (-40 to 140 dB)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                         subtitle: const Text('Default is 10–90 dB for field ambient monitoring', style: TextStyle(fontSize: 11)),
                         value: _extendRange,
                         onChanged: (val) {
@@ -1641,7 +3613,77 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                         ),
                       ),
 
-                      // Setting 2b: Statistical Percentiles (L10, L50, L90)
+                      // Setting 2b: Overlapping Inversion Border Toggle
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Show Overlapping Border', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        subtitle: const Text('Highlight inverted peaks with a yellow border when A-weighting exceeds C or Z in overlapping bars', style: TextStyle(fontSize: 11)),
+                        value: appState.showInversionBorder,
+                        onChanged: (val) {
+                          appState.setShowInversionBorder(val);
+                          setSheetState(() {});
+                        },
+                      ),
+
+                      // Setting 2b2: Default Band Selection Mode
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Default Band Selection', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                            const SizedBox(height: 2),
+                            const Text('Initial band inspection mode on startup', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                            const SizedBox(height: 8),
+                            SegmentedButton<FrequencyBandSelectionMode>(
+                              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                              segments: const [
+                                ButtonSegment(value: FrequencyBandSelectionMode.toneDetection, label: Text('Tone', style: TextStyle(fontSize: 10.5))),
+                                ButtonSegment(value: FrequencyBandSelectionMode.dominant, label: Text('Dominant', style: TextStyle(fontSize: 10.5))),
+                                ButtonSegment(value: FrequencyBandSelectionMode.manual, label: Text('Manual', style: TextStyle(fontSize: 10.5))),
+                              ],
+                              selected: {appState.defaultBandSelectionMode},
+                              onSelectionChanged: (val) {
+                                if (val.isNotEmpty) {
+                                  appState.setDefaultBandSelectionMode(val.first);
+                                  setSheetState(() {});
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // Setting: Tonal & Cursor Info Card Layout (2 Columns vs 2 Rows)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Info Readout Card Layout', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                            const SizedBox(height: 2),
+                            const Text('Arrangement of tone & cursor cards on the spectrum', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                            const SizedBox(height: 8),
+                            SegmentedButton<FrequencyTonalCardLayout>(
+                              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                              segments: const [
+                                ButtonSegment(value: FrequencyTonalCardLayout.twoColumn, label: Text('2 Columns', style: TextStyle(fontSize: 10.5)), icon: Icon(Icons.view_column_outlined, size: 14)),
+                                ButtonSegment(value: FrequencyTonalCardLayout.twoRow, label: Text('2 Rows', style: TextStyle(fontSize: 10.5)), icon: Icon(Icons.view_agenda_outlined, size: 14)),
+                              ],
+                              selected: {appState.frequencyTonalCardLayout},
+                              onSelectionChanged: (val) {
+                                if (val.isNotEmpty) {
+                                  appState.setFrequencyTonalCardLayout(val.first);
+                                  setSheetState(() {});
+                                  setState(() {});
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // Setting 2c: Statistical Percentiles (L10, L50, L90)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Row(
@@ -1756,20 +3798,32 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
                       Container(
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: Colors.blue.withValues(alpha: 0.1),
+                          color: (appState.isDemo ? const Color(0xFFEA580C) : Colors.blue).withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.blue.withValues(alpha: 0.3)),
+                          border: Border.all(
+                            color: (appState.isDemo ? const Color(0xFFEA580C) : Colors.blue).withValues(alpha: 0.3),
+                          ),
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.verified, size: 16, color: Colors.blueAccent),
+                            Icon(
+                              appState.isDemo ? Icons.science_outlined : Icons.verified,
+                              size: 16,
+                              color: appState.isDemo ? const Color(0xFFEA580C) : Colors.blueAccent,
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                appState.latestData.isAWeightingSynthesized
-                                    ? 'Acoustic Compliance: Z-spectrum read directly from SLM. C & A spectra synthesized per IEC 61672 Class 1.'
-                                    : 'Acoustic Compliance: Z, C, and A values read directly from instrument hardware streams without synthetic offsets.',
-                                style: const TextStyle(fontSize: 10.5),
+                                (appState.isDemo || widget.isDemoStudio)
+                                    ? 'DEMO SIMULATION ACTIVE: Acoustic spectrum is generated by virtual engine (NOT real SLM data).'
+                                    : ((widget.customData ?? appState.latestData).isAWeightingSynthesized
+                                        ? 'Acoustic Compliance: Z-spectrum read directly from SLM. C & A spectra synthesized per IEC 61672 Class 1.'
+                                        : 'Acoustic Compliance: Z, C, and A values read directly from instrument hardware streams without synthetic offsets.'),
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: (appState.isDemo || widget.isDemoStudio) ? FontWeight.bold : FontWeight.normal,
+                                  color: (appState.isDemo || widget.isDemoStudio) ? const Color(0xFFEA580C) : null,
+                                ),
                               ),
                             ),
                           ],
@@ -1798,6 +3852,7 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
   // ===========================================================================
 
   Color _resolveColor(String weighting) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     if (_colorMode == OctaveColorMode.gradient) {
       switch (weighting) {
         case 'Z':
@@ -1811,16 +3866,29 @@ class _MobileFrequencyViewState extends State<MobileFrequencyView> {
       }
     }
 
-    // Colorful mode (Vivid Blue, Green, Red)
-    switch (weighting) {
-      case 'Z':
-        return const Color(0xFF2563EB); // Vivid Blue
-      case 'C':
-        return const Color(0xFF10B981); // Vivid Green
-      case 'A':
-        return const Color(0xFFEF4444); // Vivid Red
-      default:
-        return Colors.blueAccent;
+    // Colorful mode (Modern light colors in Light mode, slightly lighter in Dark mode)
+    if (isDark) {
+      switch (weighting) {
+        case 'Z':
+          return const Color(0xFF3B82F6); // Vivid Modern Blue (slightly lighter)
+        case 'C':
+          return const Color(0xFF10B981); // Vivid Modern Green (slightly lighter)
+        case 'A':
+          return const Color(0xFFEF4444); // Vivid Modern Red (slightly lighter)
+        default:
+          return Colors.blueAccent;
+      }
+    } else {
+      switch (weighting) {
+        case 'Z':
+          return const Color(0xFF38BDF8); // Modern Light Sky Blue
+        case 'C':
+          return const Color(0xFF34D399); // Modern Light Emerald Green
+        case 'A':
+          return const Color(0xFFF87171); // Modern Light Coral Red
+        default:
+          return const Color(0xFF0284C7);
+      }
     }
   }
 

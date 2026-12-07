@@ -1,8 +1,11 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/app_state.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/models/marker_model.dart';
 import '../../core/safety/safety_interlock.dart';
+import '../../core/services/demo_audio_service.dart';
 import '../../core/utils/file_naming.dart';
 import '../../core/utils/storage_service.dart';
 import '../../theme/app_theme.dart';
@@ -1243,6 +1246,188 @@ class SettingsScreen extends StatelessWidget {
 
             const SizedBox(height: 16),
 
+            // Frequency Analysis & Spectrum Display Settings Card
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.equalizer, color: HbkgColors.blueSecondary),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Frequency Analysis & Spectrum Settings',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Configure default spectrum weightings and acoustic layer rendering rules for 1/3-octave histograms.',
+                      style: TextStyle(fontSize: 12, color: HbkgColors.adaptiveTextSecondary(context)),
+                    ),
+                    const Divider(height: 24),
+
+                    // Initially Enabled Weightings: Z, C, A
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final isCompact = constraints.maxWidth < 600;
+                        final checkboxGroup = Wrap(
+                          spacing: 12,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Checkbox(
+                                  value: appState.defaultWeightZ,
+                                  onChanged: (val) {
+                                    if (val == false && !appState.defaultWeightC && !appState.defaultWeightA) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('At least one frequency weighting must remain selected.')),
+                                      );
+                                      return;
+                                    }
+                                    appState.setDefaultFrequencyWeightings(z: val);
+                                  },
+                                ),
+                                const Text('Z (Flat)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Checkbox(
+                                  value: appState.defaultWeightC,
+                                  onChanged: (val) {
+                                    if (val == false && !appState.defaultWeightZ && !appState.defaultWeightA) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('At least one frequency weighting must remain selected.')),
+                                      );
+                                      return;
+                                    }
+                                    appState.setDefaultFrequencyWeightings(c: val);
+                                  },
+                                ),
+                                const Text('C-Weighting', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Checkbox(
+                                  value: appState.defaultWeightA,
+                                  onChanged: (val) {
+                                    if (val == false && !appState.defaultWeightZ && !appState.defaultWeightC) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('At least one frequency weighting must remain selected.')),
+                                      );
+                                      return;
+                                    }
+                                    appState.setDefaultFrequencyWeightings(a: val);
+                                  },
+                                ),
+                                const Text('A-Weighting', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                          ],
+                        );
+
+                        if (isCompact) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Initially Enabled Weightings', style: TextStyle(fontWeight: FontWeight.w600)),
+                              const SizedBox(height: 2),
+                              const Text('Default frequency weightings activated at startup (Z, C, A)', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                              const SizedBox(height: 6),
+                              checkboxGroup,
+                            ],
+                          );
+                        }
+
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Initially Enabled Weightings'),
+                          subtitle: const Text('Default frequency weightings activated at startup (Z, C, A)'),
+                          trailing: checkboxGroup,
+                        );
+                      },
+                    ),
+
+                    const Divider(),
+
+                    // Show Overlapping Inversion Border Toggle
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Show Overlapping Border (Default: On)'),
+                      subtitle: Text(
+                        'Highlight inverted peaks with a yellow border when an A-weighted bar exceeds hidden C or Z bars in overlapping mode.',
+                        style: TextStyle(fontSize: 12, color: HbkgColors.adaptiveTextSecondary(context)),
+                      ),
+                      value: appState.showInversionBorder,
+                      onChanged: (val) => appState.setShowInversionBorder(val),
+                    ),
+
+                    const Divider(),
+
+                    // Default Band Selection Mode
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final isCompact = constraints.maxWidth < 600;
+                        final selector = SegmentedButton<FrequencyBandSelectionMode>(
+                          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                          segments: const [
+                            ButtonSegment(value: FrequencyBandSelectionMode.dominant, label: Text('Dominant', style: TextStyle(fontSize: 11))),
+                            ButtonSegment(value: FrequencyBandSelectionMode.manual, label: Text('Manual', style: TextStyle(fontSize: 11))),
+                            ButtonSegment(value: FrequencyBandSelectionMode.toneDetection, label: Text('Tone', style: TextStyle(fontSize: 11))),
+                          ],
+                          selected: {appState.defaultBandSelectionMode},
+                          onSelectionChanged: (val) {
+                            if (val.isNotEmpty) {
+                              appState.setDefaultBandSelectionMode(val.first);
+                            }
+                          },
+                        );
+
+                        if (isCompact) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Default Band Selection Mode', style: TextStyle(fontWeight: FontWeight.w600)),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Initial 1/3-octave inspection mode active on startup (Dominant peak, Manual cursor, Tone detection).',
+                                style: TextStyle(fontSize: 12, color: HbkgColors.adaptiveTextSecondary(context)),
+                              ),
+                              const SizedBox(height: 8),
+                              selector,
+                            ],
+                          );
+                        }
+
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Default Band Selection Mode'),
+                          subtitle: Text(
+                            'Initial 1/3-octave inspection mode active on startup (Dominant peak, Manual cursor, Tone detection).',
+                            style: TextStyle(fontSize: 12, color: HbkgColors.adaptiveTextSecondary(context)),
+                          ),
+                          trailing: selector,
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
             // Permissions & Safety Interlock Card
             StatefulBuilder(
               builder: (context, setStateLocal) {
@@ -1447,6 +1632,475 @@ class SettingsScreen extends StatelessWidget {
                           value: 'Field Supported',
                         ),
                       ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // Acoustic Event Markers & Lifecycle Workflow Card
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.bookmark_outline, color: HbkgColors.greenLive),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Acoustic Event Markers & Clearing Workflow',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Configure marker lifecycle behavior, auto-clearing strategy across measurement runs, and Web-XI synchronization.',
+                      style: TextStyle(fontSize: 12, color: HbkgColors.adaptiveTextSecondary(context)),
+                    ),
+                    const Divider(height: 24),
+
+                    // Marker Auto-Clearing Workflow Setting
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final isCompact = constraints.maxWidth < 650;
+                        final dropdown = DropdownButton<MarkerClearingWorkflow>(
+                          isExpanded: isCompact,
+                          value: appState.markerClearingWorkflow,
+                          underline: const SizedBox(),
+                          items: MarkerClearingWorkflow.values.map((w) {
+                            return DropdownMenuItem<MarkerClearingWorkflow>(
+                              value: w,
+                              child: Text(w.label, style: const TextStyle(fontSize: 13)),
+                            );
+                          }).toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              appState.setMarkerClearingWorkflow(val);
+                            }
+                          },
+                        );
+
+                        if (isCompact) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Marker Clearing Workflow',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                appState.markerClearingWorkflow.description,
+                                style: const TextStyle(fontSize: 11, color: Colors.grey),
+                              ),
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: Colors.white24),
+                                ),
+                                child: dropdown,
+                              ),
+                            ],
+                          );
+                        }
+
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Marker Clearing Workflow',
+                                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    appState.markerClearingWorkflow.description,
+                                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: Colors.white24),
+                              ),
+                              child: dropdown,
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // Auto-Push Markers to SLM Toggle
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      secondary: const Icon(Icons.cloud_upload_outlined, size: 20, color: HbkgColors.blueSecondary),
+                      title: const Text(
+                        'Auto-Push Markers to SLM Internal Storage',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: const Text(
+                        'Automatically uploads active session markers to the instrument via Web-XI Open API (/WebXi/Applications/SLM/AppData/Attached) upon measurement stop.',
+                        style: TextStyle(fontSize: 11, color: Colors.grey),
+                      ),
+                      value: appState.autoSyncMarkersToSlm,
+                      onChanged: (val) => appState.setAutoSyncMarkersToSlm(val),
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    // Active Markers Status & Clear Now Action
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Active Session Markers: ${appState.markerEngine.markers.length} recorded',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: appState.markerEngine.markers.isNotEmpty ? HbkgColors.greenLive : Colors.grey,
+                            ),
+                          ),
+                        ),
+                        if (appState.markerEngine.markers.isNotEmpty)
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFDC2626),
+                              foregroundColor: Colors.white,
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            ),
+                            icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                            label: const Text('Clear Markers Now', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                            onPressed: () {
+                              appState.markerEngine.clear();
+                              StorageService.showNotification(
+                                context,
+                                'All acoustic markers cleared from memory.',
+                                icon: Icons.cleaning_services_outlined,
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // Demo Audio Playback & Device Speaker Card
+            Card(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: HbkgColors.blueSecondary.withValues(alpha: 0.4), width: 1.2),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.volume_up_rounded, color: HbkgColors.blueSecondary),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Demo Studio Audio Playback & Device Speaker',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: HbkgColors.blueSecondary.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: HbkgColors.blueSecondary.withValues(alpha: 0.4)),
+                          ),
+                          child: const Text(
+                            'SIMULATION ENGINE',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: HbkgColors.blueSecondary,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Configure audio playback routing to the physical speaker (PC or mobile) and playlist defaults '
+                      'when simulating acoustic profiles in Demo Studio.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey[400]),
+                    ),
+                    const SizedBox(height: 12),
+                    const Divider(height: 1),
+
+                    // Speaker Playback Toggle
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      secondary: Icon(
+                        appState.demoAudioSpeakerOutputEnabled
+                            ? Icons.speaker_rounded
+                            : Icons.speaker_notes_off_rounded,
+                        color: appState.demoAudioSpeakerOutputEnabled
+                            ? HbkgColors.greenLive
+                            : Colors.grey,
+                      ),
+                      title: const Text('Device Speaker Audio Output', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                      subtitle: Text(
+                        appState.demoAudioSpeakerOutputEnabled
+                            ? 'Enabled: Audio streams directly to your physical speaker or headphones during simulation.'
+                            : 'Muted: Levels & spectrum simulate silently without routing sound to the device speaker.',
+                        style: TextStyle(fontSize: 12, color: Colors.grey[400]),
+                      ),
+                      value: appState.demoAudioSpeakerOutputEnabled,
+                      activeThumbColor: HbkgColors.greenLive,
+                      onChanged: (val) => appState.setDemoAudioSpeakerOutput(val),
+                    ),
+
+                    const Divider(height: 1),
+                    const SizedBox(height: 12),
+
+                    // Default Loop Mode
+                    Row(
+                      children: [
+                        const Icon(Icons.repeat_rounded, size: 20, color: HbkgColors.blueSecondary),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Default Playback Loop Mode', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                              Text('Select behavior when playback reaches track end', style: TextStyle(fontSize: 11.5, color: Colors.grey)),
+                            ],
+                          ),
+                        ),
+                        DropdownButton<DemoLoopMode>(
+                          value: appState.demoAudioLoopMode,
+                          isDense: true,
+                          underline: const SizedBox.shrink(),
+                          borderRadius: BorderRadius.circular(8),
+                          items: const [
+                            DropdownMenuItem(
+                              value: DemoLoopMode.playlist,
+                              child: Text('Loop Playlist (Default)', style: TextStyle(fontSize: 12.5)),
+                            ),
+                            DropdownMenuItem(
+                              value: DemoLoopMode.track,
+                              child: Text('Loop Current Track', style: TextStyle(fontSize: 12.5)),
+                            ),
+                            DropdownMenuItem(
+                              value: DemoLoopMode.none,
+                              child: Text('No Loop (Stop at End)', style: TextStyle(fontSize: 12.5)),
+                            ),
+                          ],
+                          onChanged: (mode) {
+                            if (mode != null) {
+                              appState.setDemoAudioLoopMode(mode);
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 12),
+                    const Divider(height: 1),
+                    const SizedBox(height: 12),
+
+                    // Playlist Directory
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.folder_special_rounded, size: 20, color: Colors.amber),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Default Playlist Audio Directory', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                              const SizedBox(height: 2),
+                              Text(
+                                appState.demoPlaylistDirectory,
+                                style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: Colors.grey),
+                              ),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 4,
+                                runSpacing: 4,
+                                children: [
+                                  for (final fmt in const ['Opus', 'MP3', 'AAC', 'WAV', 'FLAC'])
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white10,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        fmt,
+                                        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: Colors.grey),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              ),
+                              icon: const Icon(Icons.folder_open_rounded, size: 16),
+                              label: const Text('Change Folder', style: TextStyle(fontSize: 11.5)),
+                              onPressed: () async {
+                                final path = await FilePicker.getDirectoryPath(
+                                  dialogTitle: 'Select Demo Audio Playlist Directory',
+                                );
+                                if (path != null && path.isNotEmpty) {
+                                  await appState.setDemoPlaylistDirectory(path);
+                                  if (context.mounted) {
+                                    StorageService.showNotification(
+                                      context,
+                                      'Demo audio playlist directory updated: $path',
+                                      icon: Icons.check_circle_outline,
+                                    );
+                                  }
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 4),
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              ),
+                              onPressed: () async {
+                                final def = DemoAudioService.resolveDefaultAudioDirectory();
+                                await appState.setDemoPlaylistDirectory(def);
+                                if (context.mounted) {
+                                  StorageService.showNotification(
+                                    context,
+                                    'Reset playlist directory to default: $def',
+                                    icon: Icons.refresh_rounded,
+                                  );
+                                }
+                              },
+                              child: const Text('Reset to Default', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // Experimental Features & Proprietary Format Disclaimers Card
+            Card(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: Colors.amber.withValues(alpha: 0.4), width: 1.2),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.science_outlined, color: Colors.amber),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Experimental Features & Format Disclaimers',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Important limitations regarding proprietary binary export (.enp / .bkc) and active development status.',
+                      style: TextStyle(fontSize: 12, color: HbkgColors.adaptiveTextSecondary(context)),
+                    ),
+                    const Divider(height: 24),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.amber.withValues(alpha: 0.3)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(Icons.warning_amber_rounded, size: 16, color: Colors.amber),
+                              SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Acoustic Markers & ENP Project Container Notice (.enp / .np)',
+                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.amber),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '• Acoustic Marker export and Enviro Noise Partner (.enp / .np) project container generation are experimental, reverse-engineered features under active development.\n'
+                            '• Due to undocumented Brüel & Kjær internal schemas, .NET serialization constraints, and proprietary XML schemas, generated .enp project files may fail to open, encounter unexpected exceptions, or fail to display marker streams in official Brüel & Kjær desktop applications (such as Enviro Noise Partner for Windows).\n'
+                            '• Similarly, markers pushed to the physical Sound Level Meter via Web-XI may not be recognized or indexed by official third-party desktop tools.',
+                            style: TextStyle(fontSize: 11.5, height: 1.45, color: HbkgColors.adaptiveTextPrimary(context)),
+                          ),
+                          const SizedBox(height: 12),
+                          const Row(
+                            children: [
+                              Icon(Icons.construction, size: 16, color: HbkgColors.blueSecondary),
+                              SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Active Development & Known Limitations',
+                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: HbkgColors.blueSecondary),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '• HBKG Sound Level Meter Studio is actively evolving. Some advanced features—including proprietary binary serialization, hardware attachment synchronization, and experimental Web-XI endpoints—may not work at all, may function partially, or may behave unexpectedly.\n'
+                            '• Recommended Alternative: For certified compliance reporting, legal audits, and permanent data archival, please rely on standard export formats (IEEE CSV, Excel XLSX, and JSON session logs) or official Brüel & Kjær companion software.',
+                            style: TextStyle(fontSize: 11.5, height: 1.45, color: HbkgColors.adaptiveTextPrimary(context)),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),

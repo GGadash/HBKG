@@ -5,6 +5,7 @@ import '../../../core/app_state.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/models/slm_file_item.dart';
 import '../../../core/safety/safety_interlock.dart';
+import '../../../core/services/marker_bkc_service.dart';
 import '../../../core/utils/storage_service.dart';
 import '../../../theme/hbkg_style.dart';
 
@@ -96,6 +97,12 @@ class _MobileDeviceFilesViewState extends State<MobileDeviceFilesView> {
       }
 
       if (appState.markerEngine.markers.isNotEmpty) {
+        final officialMarkersBkc = MarkerBkcService.generateMarkersBkc(
+          markers: appState.markerEngine.markers,
+          measurementStartTime: appState.liveData?.measurementStartTime ?? DateTime.now(),
+        );
+        archive.addFile(ArchiveFile('markers.bkc', officialMarkersBkc.length, officialMarkersBkc));
+
         final markerCsv = [
           'Category,Label,StartTimestamp,EndTimestamp,DurationSeconds,IsAutoFlagged',
           ...appState.markerEngine.markers.map((m) => m.toCsvRow()),
@@ -489,7 +496,8 @@ class _MobileDeviceFilesViewState extends State<MobileDeviceFilesView> {
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: ExpansionTile(
-        initiallyExpanded: true,
+        key: ValueKey('mobile_group_${dateKey}_${_searchController.text.trim().isNotEmpty}'),
+        initiallyExpanded: _searchController.text.trim().isNotEmpty,
         leading: Checkbox(
           value: allSelected ? true : (someSelected ? null : false),
           tristate: true,

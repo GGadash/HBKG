@@ -1,11 +1,12 @@
 ﻿# HBKG Project Status
 
-**Last updated:** 2026-09-19 01:38  
-**Specification:** v1.5 (Cross-Platform: Windows Desktop + Android 11+)  
-**Current milestone:** Milestone 1 — Native Windows Desktop Build & Interactive Studio Complete  
-**Current branch:** master  
-**Current commit:** ac8bec3  
+**Last updated:** 2026-12-07  
+**Specification:** v1.5 (Cross-Platform: Windows Desktop + Android 10+ / API 29+)  
+**Current milestone:** Milestone 18 — Demo Audio Playback Studio, Opus Transcode Cache & Public v2.0.0 GitHub Release Preparation  
+**Current branch:** main  
 **Native Windows Executable:** `build\windows\x64\runner\Release\hbkg.exe`  
+**Portable Package:** `dist\HBKG_Studio_v2.0.0_Windows_x64_Portable.zip`  
+**Android APK:** `dist\HBKG_Studio_v2.0.0_Android_Release.apk`  
 **Web Live Preview:** http://localhost:5055  
 
 ## Current State
@@ -72,12 +73,23 @@
   - Full connected instrument name banner in AppBar.
   - Ko-Fi creator & project sponsor links (`https://ko-fi.com/gadash` and `https://ko-fi.com/s/06caf1c2f0`).
 
-## Tests Last Run
-- `flutter test`: 5/5 tests passed.
-- `flutter analyze`: 0 issues found.
-- `flutter build windows --release`: Success (`hbkg.exe` generated).
-- Process execution test: Launched, initialized DLLs, verified healthy running state.
+- **Field Survey Annotations & Acoustic Observations (ENP / Web-XI Compliant):**
+  - **4 Annotation Types:** Text Note (fully functional with local persistence & Web-XI upload), Voice Memo, Photo, and Video (with v2.1 placeholder workflows).
+  - **Metadata Tab Integration:** Dedicated, high-contrast Field Annotations card positioned at the very top of Metadata Editor (desktop and mobile), featuring summary counters, Auto-Push toggle, Push Unsynced button, and "View All Annotations" modal dialog.
+  - **History Timeline Ribbon Pins:** Point-in-time circular annotation pins (`📝 #1`, `#2`) overlaid along the exact same horizontal timeline strip as acoustic event markers, with rich hover tooltips and interactive preview/edit dialogs.
+  - **Thumb-Zone Fast Action:** Compact `[+ Note]` button in acoustic markers card and timeline controls for instant note logging without leaving the Time History screen.
+  - **Direct SLM Hardware Sync:** Automated HTTP upload of media payload and companion XML descriptor (`ArrayOfAnnotationMetadata`) to `/WebXi/Applications/SLM/AppData/Attached/<Date>/<Timestamp>` (if measurement active) or `/UnAttached` (if standby).
+  - **Multimedia Field Survey Annotations (Text, Voice, Photo, Video):**
+    - Comprehensive support for all 4 standard EnviroNoise Partner (ENP) types.
+    - 2-digit sequential media file naming (`voice_mic_01.m4a`, `photo_cam_01.jpg`, `video_cam_01.mp4`, `attach_01.jpg`).
+    - Stale image preview resolution with in-memory `_previewBytes` and Flutter `ImageCache` eviction.
+    - Exact local time numeral preservation ensuring millisecond-accurate timeline placement ($\Delta t = \text{CreationDate} - \text{StartTime}$).
+    - 10-preset acoustic quickparts toolbar (`[Traffic / Road Noise]`, `[Nocturnal Creature Noise]`, `[Bird Noise]`, `[Dog Barking Noise]`, etc.).
+  - **Export Center & Reporting:** Full inclusion in session CSV comments header (`# --- Field Survey Annotations & Notes ---`) and standalone interactive HTML acoustic reports (`.history_report.html`) with SVG timeline pins, popover media viewer, and bundled attachments.
 
-## Next Recommended Tasks
-- Path 2: Android APK build setup (`hbkg.apk`).
-- Path 3: Physical instrument connectivity validation on HBK 2255 hardware when online.
+## Tests & Builds Last Verified
+- **Static Analysis:** `dart analyze lib test` clean with **0 errors** and **0 warnings**.
+- **Demo Audio & Acoustic Models:** `flutter test test/demo_audio_playback_test.dart test/acoustic_models_test.dart` (19/19 passed after Opus fix).
+- **Windows Release Build:** `flutter build windows --release` succeeded (`hbkg.exe` + `app.so` + bundled `ffmpeg.exe` + `audio/`, packaged into `dist/HBKG_Studio_v2.0.0_Windows_x64_Portable.zip`).
+- **Android Release APK:** `flutter build apk --release` succeeded (`dist/HBKG_Studio_v2.0.0_Android_Release.apk`, 77.3 MB universal fat APK).
+- **Live hardware verification:** Physical HBK 2255 (`192.168.137.214`) measurement `2026_11_19_02_44_26` verified with all 4 multimedia annotations successfully stored and indexed on instrument flash memory.

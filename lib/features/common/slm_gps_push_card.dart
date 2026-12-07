@@ -16,19 +16,24 @@ class SlmGpsPushCard extends StatefulWidget {
 }
 
 class _SlmGpsPushCardState extends State<SlmGpsPushCard> {
+  bool _isPushingUnified = false;
   bool _isPushingMain = false;
   bool _isPushingAnnotation = false;
   bool _isAcquiring = false;
+  bool _isRefreshingSlm = false;
+  bool _showAdvancedChannels = false;
 
   @override
   Widget build(BuildContext context) {
     final appState = context.watch<AppState>();
     final isConnected = appState.isConnected;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isLocked = appState.isSlmGpsLocked;
 
     final meta = appState.metadata;
     final hasMainGps = meta.latitude != null && meta.longitude != null;
     final hasAnnotationGps = appState.annotationLat != null && appState.annotationLon != null;
+    final hasHostGps = appState.hasHostGps;
 
     return Card(
       elevation: 2,
@@ -63,7 +68,7 @@ class _SlmGpsPushCardState extends State<SlmGpsPushCard> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Auto-Push',
+                      'Auto-Geotag',
                       style: TextStyle(
                         fontSize: 11,
                         color: isDark ? Colors.white70 : Colors.black87,
@@ -79,7 +84,7 @@ class _SlmGpsPushCardState extends State<SlmGpsPushCard> {
                           if (context.mounted && val) {
                             StorageService.showNotification(
                               context,
-                              'Auto-Push enabled (Syncs on connect & start)',
+                              'Auto-Geotag enabled (Syncs on connect & measurement)',
                               color: HbkgColors.greenDark,
                             );
                           }
@@ -92,7 +97,7 @@ class _SlmGpsPushCardState extends State<SlmGpsPushCard> {
             ),
             const SizedBox(height: 6),
 
-            // Description / Help banner (non-compact or expandable)
+            // Description / Help banner
             if (!widget.compact) ...[
               Container(
                 padding: const EdgeInsets.all(8),
@@ -101,100 +106,171 @@ class _SlmGpsPushCardState extends State<SlmGpsPushCard> {
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: const Text(
-                  'Distinguishes 2 GPS channels per HBK standards:\n'
-                  '• Main GPS: Native station coordinates embedded into Slot 1 & .bkc files.\n'
-                  '• Annotation GPS: Companion geotag stored in AppData matching ENP/NP mobile uploads.',
+                  'Physical SLMs (HBK 2255) record GNSS coordinates outdoors. When measuring indoors, HBKG Studio pushes host device coordinates to SLM AppData and metadata slots so Enviro Noise Partner desktop maps automatically display location pushpins.',
                   style: TextStyle(fontSize: 10.5, height: 1.3),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
             ],
 
-            // Section 1: Main GPS (Slot 1)
+            // Physical SLM Hardware GNSS Status Box
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
                 color: isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.02),
                 borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: isDark ? Colors.white10 : Colors.black12),
+                border: Border.all(
+                  color: isLocked
+                      ? HbkgColors.greenLive.withValues(alpha: 0.5)
+                      : (isDark ? Colors.white10 : Colors.black12),
+                ),
               ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                        decoration: BoxDecoration(
-                          color: HbkgColors.blueSecondary.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(4),
+                      Icon(
+                        isLocked ? Icons.check_circle : Icons.satellite_outlined,
+                        size: 14,
+                        color: isLocked ? HbkgColors.greenLive : Colors.amberAccent,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'PHYSICAL SLM GNSS HARDWARE',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.bold,
+                            color: isLocked ? HbkgColors.greenLive : Colors.amberAccent,
+                          ),
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        child: const Text(
-                          'MAIN GPS (Slot 1)',
+                      ),
+                      const SizedBox(width: 4),
+                      InkWell(
+                        onTap: (!isConnected || _isRefreshingSlm)
+                            ? null
+                            : () async {
+                                setState(() => _isRefreshingSlm = true);
+                                await appState.refreshSlmGpsStatus();
+                                setState(() => _isRefreshingSlm = false);
+                              },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _isRefreshingSlm
+                                  ? const SizedBox(
+                                      width: 10,
+                                      height: 10,
+                                      child: CircularProgressIndicator(strokeWidth: 1.5),
+                                    )
+                                  : const Icon(Icons.refresh, size: 12),
+                              const SizedBox(width: 3),
+                              const Text('Refresh', style: TextStyle(fontSize: 10)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    isConnected
+                        ? (isLocked
+                            ? '🟢 Satellite Lock Active (${appState.slmGpsStatus?.clockSourceName})'
+                            : '🟡 Indoors / No Satellite Fix (${appState.slmGpsStatus?.clockSourceName ?? "Internet NTP"})')
+                        : '⚪ SLM Offline',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    appState.slmGpsStatus?.coordinatesFormatted ??
+                        (isConnected ? 'No GNSS satellite fix recorded.' : 'Connect to SLM to check internal GNSS status.'),
+                    style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace'),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 8),
+
+            // Host Device Location Status Box
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.02),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: hasHostGps
+                      ? HbkgColors.blueSecondary.withValues(alpha: 0.5)
+                      : (isDark ? Colors.white10 : Colors.black12),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.location_on, size: 14, color: HbkgColors.blueSecondary),
+                      const SizedBox(width: 6),
+                      const Expanded(
+                        child: Text(
+                          'HOST DEVICE (MOBILE/PC) GEOTAG LOCATION',
                           style: TextStyle(
                             fontSize: 9.5,
                             fontWeight: FontWeight.bold,
                             color: HbkgColors.blueSecondary,
                           ),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          hasMainGps ? meta.gpsShort : 'No Coordinates Set',
-                          style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace'),
-                          overflow: TextOverflow.ellipsis,
+                      const SizedBox(width: 4),
+                      InkWell(
+                        onTap: _isAcquiring
+                            ? null
+                            : () async {
+                                setState(() => _isAcquiring = true);
+                                final ok = await appState.acquireGpsLocation();
+                                setState(() => _isAcquiring = false);
+                                if (context.mounted) {
+                                  StorageService.showNotification(
+                                    context,
+                                    ok
+                                        ? 'Acquired: ${appState.metadata.gpsShort}'
+                                        : 'Could not acquire IP geolocation',
+                                    isError: !ok,
+                                    color: ok ? HbkgColors.greenDark : Colors.redAccent,
+                                  );
+                                }
+                              },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                          child: Row(
+                            children: [
+                              _isAcquiring
+                                  ? const SizedBox(
+                                      width: 10,
+                                      height: 10,
+                                      child: CircularProgressIndicator(strokeWidth: 1.5),
+                                    )
+                                  : const Icon(Icons.gps_fixed, size: 12),
+                              const SizedBox(width: 3),
+                              const Text('Acquire', style: TextStyle(fontSize: 10)),
+                            ],
+                          ),
                         ),
                       ),
                     ],
                   ),
-                  if (appState.lastMainGpsPushStatus != null) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      appState.lastMainGpsPushStatus!,
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        color: appState.lastMainGpsPushStatus!.contains('Pushed')
-                            ? HbkgColors.greenDark
-                            : Colors.orangeAccent,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.tonalIcon(
-                          style: FilledButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          ),
-                          icon: _isPushingMain
-                              ? const SizedBox(
-                                  width: 12,
-                                  height: 12,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.upload_file_outlined, size: 14),
-                          label: const Text('Push Main GPS (Slot 1)', style: TextStyle(fontSize: 11)),
-                          onPressed: (!isConnected || !hasMainGps || _isPushingMain)
-                              ? null
-                              : () async {
-                                  setState(() => _isPushingMain = true);
-                                  final ok = await appState.pushMainGpsToSlm();
-                                  setState(() => _isPushingMain = false);
-                                  if (context.mounted) {
-                                    StorageService.showNotification(
-                                      context,
-                                      ok ? 'Main GPS written to SLM Slot 1' : 'Failed to push Main GPS',
-                                      isError: !ok,
-                                      color: ok ? HbkgColors.greenDark : Colors.redAccent,
-                                    );
-                                  }
-                                },
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 4),
+                  Text(
+                    hasHostGps
+                        ? '${appState.metadata.gpsFormatted} (±${appState.annotationGpsUncertainty.toStringAsFixed(1)}m)'
+                        : 'No host coordinates set.',
+                    style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace'),
                   ),
                 ],
               ),
@@ -202,150 +278,272 @@ class _SlmGpsPushCardState extends State<SlmGpsPushCard> {
 
             const SizedBox(height: 8),
 
-            // Section 2: Annotation GPS (AppData XML)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                color: isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.02),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: isDark ? Colors.white10 : Colors.black12),
+            // Master Save / Geotag Button
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: HbkgColors.blueSecondary,
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                        decoration: BoxDecoration(
-                          color: HbkgColors.amberWarning.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: const Text(
-                          'ANNOTATION GPS (AppData)',
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.bold,
-                            color: HbkgColors.amberWarning,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          hasAnnotationGps
-                              ? '${appState.annotationLat!.toStringAsFixed(4)}°, ${appState.annotationLon!.toStringAsFixed(4)}° (±${appState.annotationGpsUncertainty.toStringAsFixed(1)}m)'
-                              : 'No Coordinates Set',
-                          style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace'),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (appState.lastAnnotationGpsPushStatus != null) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      appState.lastAnnotationGpsPushStatus!,
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        color: appState.lastAnnotationGpsPushStatus!.contains('Pushed')
-                            ? HbkgColors.greenDark
-                            : Colors.orangeAccent,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.tonalIcon(
-                          style: FilledButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          ),
-                          icon: _isPushingAnnotation
-                              ? const SizedBox(
-                                  width: 12,
-                                  height: 12,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.cloud_upload_outlined, size: 14),
-                          label: const Text('Push Annotation GPS (AppData)', style: TextStyle(fontSize: 11)),
-                          onPressed: (!isConnected || !hasAnnotationGps || _isPushingAnnotation)
-                              ? null
-                              : () async {
-                                  setState(() => _isPushingAnnotation = true);
-                                  final ok = await appState.pushAnnotationGpsToSlm();
-                                  setState(() => _isPushingAnnotation = false);
-                                  if (context.mounted) {
-                                    StorageService.showNotification(
-                                      context,
-                                      ok
-                                        ? 'Annotation GPS uploaded to SLM AppData'
-                                        : 'Failed to upload Annotation GPS',
-                                      isError: !ok,
-                                      color: ok ? HbkgColors.greenDark : Colors.redAccent,
-                                    );
-                                  }
-                                },
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+              icon: _isPushingUnified
+                  ? const SizedBox(
+                      width: 13,
+                      height: 13,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.bookmark_add_outlined, size: 15),
+              label: const Text(
+                'Save Host (Mobile/PC) GPS into HBKG Export Files & Geotags',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
               ),
+              onPressed: (!isConnected || !hasHostGps || _isPushingUnified)
+                  ? null
+                  : () async {
+                      setState(() => _isPushingUnified = true);
+                      final ok = await appState.pushHostGpsToSlm();
+                      setState(() => _isPushingUnified = false);
+                      if (context.mounted) {
+                        StorageService.showNotification(
+                          context,
+                          ok
+                              ? 'Host (Mobile/PC) GPS saved into export metadata & companion geotag!'
+                              : 'Failed to save Host GPS to SLM export channels',
+                          isError: !ok,
+                          color: ok ? HbkgColors.greenDark : Colors.redAccent,
+                        );
+                      }
+                    },
             ),
 
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
 
-            // Acquire & Edit Coordinates Toolbar
-            Row(
+            // Secondary Toggles & Action row (Wrap prevents any narrow overflow)
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Checkbox(
+                      value: appState.autoGeotagDownloadedBkc,
                       visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      onChanged: (val) {
+                        if (val != null) appState.setAutoGeotagDownloadedBkc(val);
+                      },
                     ),
-                    icon: _isAcquiring
-                        ? const SizedBox(
-                            width: 12,
-                            height: 12,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.gps_fixed, size: 13),
-                    label: const Text('Acquire Location', style: TextStyle(fontSize: 10.5)),
-                    onPressed: _isAcquiring
-                        ? null
-                        : () async {
-                            setState(() => _isAcquiring = true);
-                            final ok = await appState.acquireGpsLocation();
-                            setState(() => _isAcquiring = false);
-                            if (context.mounted) {
-                              StorageService.showNotification(
-                                context,
-                                ok
-                                  ? 'Acquired: ${appState.metadata.gpsShort}'
-                                  : 'Could not acquire IP geolocation',
-                                isError: !ok,
-                                color: ok ? HbkgColors.greenDark : Colors.redAccent,
-                              );
-                            }
-                          },
-                  ),
+                    const Text(
+                      'Patch BKC Downloads',
+                      style: TextStyle(fontSize: 10.5),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                  ),
-                  icon: const Icon(Icons.edit_location_alt_outlined, size: 13),
-                  label: const Text('Edit', style: TextStyle(fontSize: 10.5)),
-                  onPressed: () => _showEditGpsDialog(context, appState),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      ),
+                      icon: const Icon(Icons.edit_location_alt_outlined, size: 12),
+                      label: const Text('Edit', style: TextStyle(fontSize: 10.5)),
+                      onPressed: () => _showEditGpsDialog(context, appState),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      icon: Icon(
+                        _showAdvancedChannels ? Icons.expand_less : Icons.tune,
+                        size: 16,
+                      ),
+                      tooltip: 'Advanced Channel Controls (Slot 1 & AppData)',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => setState(() => _showAdvancedChannels = !_showAdvancedChannels),
+                    ),
+                  ],
                 ),
               ],
             ),
+
+            // Advanced Separate Channels (Collapsible)
+            if (_showAdvancedChannels) ...[
+              const Divider(height: 16),
+              // Section 1: Main GPS (Slot 1)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.02),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: isDark ? Colors.white10 : Colors.black12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: HbkgColors.blueSecondary.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'MAIN GPS (Slot 1)',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.bold,
+                              color: HbkgColors.blueSecondary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            hasMainGps ? meta.gpsShort : 'No Coordinates Set',
+                            style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace'),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (appState.lastMainGpsPushStatus != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        appState.lastMainGpsPushStatus!,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          color: appState.lastMainGpsPushStatus!.contains('Pushed')
+                              ? HbkgColors.greenDark
+                              : Colors.orangeAccent,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      ),
+                      icon: _isPushingMain
+                          ? const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.upload_file_outlined, size: 14),
+                      label: const Text('Push Main GPS (Slot 1)', style: TextStyle(fontSize: 11)),
+                      onPressed: (!isConnected || !hasMainGps || _isPushingMain)
+                          ? null
+                          : () async {
+                              setState(() => _isPushingMain = true);
+                              final ok = await appState.pushMainGpsToSlm();
+                              setState(() => _isPushingMain = false);
+                              if (context.mounted) {
+                                StorageService.showNotification(
+                                  context,
+                                  ok ? 'Main GPS written to SLM Slot 1' : 'Failed to push Main GPS',
+                                  isError: !ok,
+                                  color: ok ? HbkgColors.greenDark : Colors.redAccent,
+                                );
+                              }
+                            },
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 6),
+
+              // Section 2: Annotation GPS (AppData XML)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.02),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: isDark ? Colors.white10 : Colors.black12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: HbkgColors.amberWarning.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'ANNOTATION GPS (AppData XML)',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.bold,
+                              color: HbkgColors.amberWarning,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            hasAnnotationGps
+                                ? '${appState.annotationLat!.toStringAsFixed(4)}°, ${appState.annotationLon!.toStringAsFixed(4)}°'
+                                : 'No Coordinates Set',
+                            style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace'),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (appState.lastAnnotationGpsPushStatus != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        appState.lastAnnotationGpsPushStatus!,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          color: appState.lastAnnotationGpsPushStatus!.contains('Pushed')
+                              ? HbkgColors.greenDark
+                              : Colors.orangeAccent,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      ),
+                      icon: _isPushingAnnotation
+                          ? const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.cloud_upload_outlined, size: 14),
+                      label: const Text('Push Annotation GPS (AppData)', style: TextStyle(fontSize: 11)),
+                      onPressed: (!isConnected || !hasAnnotationGps || _isPushingAnnotation)
+                          ? null
+                          : () async {
+                              setState(() => _isPushingAnnotation = true);
+                              final ok = await appState.pushAnnotationGpsToSlm();
+                              setState(() => _isPushingAnnotation = false);
+                              if (context.mounted) {
+                                StorageService.showNotification(
+                                  context,
+                                  ok
+                                      ? 'Annotation GPS uploaded to SLM AppData'
+                                      : 'Failed to upload Annotation GPS',
+                                  isError: !ok,
+                                  color: ok ? HbkgColors.greenDark : Colors.redAccent,
+                                );
+                              }
+                            },
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -378,7 +576,7 @@ class _SlmGpsPushCardState extends State<SlmGpsPushCard> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(
-                  'Main Station Coordinates (Slot 1):',
+                  'Host Geotag Coordinates (Slot 1 & AppData):',
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),

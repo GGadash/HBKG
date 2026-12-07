@@ -8,6 +8,7 @@ import '../../core/models/app_metadata.dart';
 import '../../core/utils/storage_service.dart';
 import '../../theme/hbkg_style.dart';
 import 'template_manager_dialog.dart';
+import 'widgets/field_annotations_card.dart';
 import 'widgets/mobile_metadata_view.dart';
 
 class MetadataEditorScreen extends StatefulWidget {
@@ -18,7 +19,7 @@ class MetadataEditorScreen extends StatefulWidget {
 }
 
 class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
-  bool _masterMetadataAll = true;
+  bool _masterMetadataAll = false;
   bool _isSyncing = false;
   bool _isAcquiringGps = false;
 
@@ -279,6 +280,9 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // Field Survey Annotations Section (Top of Metadata)
+            const FieldAnnotationsCard(),
+
             // Top Master Card
             Card(
               child: Padding(
@@ -606,8 +610,8 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
                       style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
                       icon: _isAcquiringGps
                           ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                          : const Icon(Icons.gps_fixed, size: 13),
-                      label: const Text('Acquire Location', style: TextStyle(fontSize: 11)),
+                          : const Icon(Icons.smartphone, size: 13),
+                      label: const Text('Acquire Host (Mobile/PC) GPS', style: TextStyle(fontSize: 11)),
                       onPressed: enabled && !_isAcquiringGps
                           ? () async {
                               final appState = Provider.of<AppState>(context, listen: false);
@@ -621,8 +625,49 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
                                 _textControllers[0].text = '$lat, $lon';
                                 StorageService.showNotification(
                                   context,
-                                  'Acquired Location: ${appState.metadata.gpsFormatted}',
+                                  'Acquired Host Location: ${appState.metadata.gpsFormatted}',
                                   icon: Icons.my_location,
+                                );
+                              }
+                            }
+                          : null,
+                    ),
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                      icon: const Icon(Icons.satellite_alt, size: 13, color: Colors.greenAccent),
+                      label: const Text('Acquire SLM GPS', style: TextStyle(fontSize: 11)),
+                      onPressed: enabled && !_isAcquiringGps
+                          ? () async {
+                              final appState = Provider.of<AppState>(context, listen: false);
+                              if (!appState.isConnected) {
+                                StorageService.showNotification(context, 'SLM is offline. Connect instrument first.', icon: Icons.warning_amber, isError: true);
+                                return;
+                              }
+                              setState(() => _isAcquiringGps = true);
+                              await appState.refreshSlmGpsStatus();
+                              if (!context.mounted) return;
+                              setState(() => _isAcquiringGps = false);
+                              final about = appState.slmAboutData;
+                              if (about != null && about.hasValidGps) {
+                                final lat = about.latitude!.toStringAsFixed(6);
+                                final lon = about.longitude!.toStringAsFixed(6);
+                                _textControllers[0].text = '$lat, $lon';
+                                await appState.updateMetadata(appState.metadata.copyWith(
+                                  latitude: about.latitude,
+                                  longitude: about.longitude,
+                                  altitude: about.altitude,
+                                ));
+                                StorageService.showNotification(
+                                  context,
+                                  'Acquired SLM GPS: ${about.formattedLatitude}, ${about.formattedLongitude} (${about.formattedPrecision})',
+                                  icon: Icons.gps_fixed,
+                                );
+                              } else {
+                                StorageService.showNotification(
+                                  context,
+                                  'SLM has no satellite fix yet (Sequences 141 & 142 empty).',
+                                  icon: Icons.satellite_outlined,
+                                  isError: true,
                                 );
                               }
                             }

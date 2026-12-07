@@ -1,12 +1,21 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import '../../core/app_state.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/models/slm_file_item.dart';
 import '../../core/safety/safety_interlock.dart';
+import '../../core/services/enp_project_export_service.dart';
+import '../../core/services/marker_bkc_service.dart';
 import '../../core/utils/storage_service.dart';
 import '../../theme/hbkg_style.dart';
+import '../common/slm_gps_status_badge.dart';
+import '../export/widgets/bkc_export_options_dialog.dart';
 import 'widgets/mobile_device_files_view.dart';
 
 class DeviceFilesScreen extends StatefulWidget {
@@ -82,40 +91,203 @@ class _DeviceFilesScreenState extends State<DeviceFilesScreen> {
     setState(() => _isDownloadingBulk = true);
 
     try {
-      final archive = Archive();
+      if (format == 'enp' || format == 'np') {
+        final docsDir = await getApplicationDocumentsDirectory();
+        final targetDir = Directory(p.join(docsDir.path, 'HBKG', 'Projects'));
+        if (!targetDir.existsSync()) targetDir.createSync(recursive: true);
 
-      for (final item in selectedFiles) {
-        final bytes = await appState.webXiClient.downloadFile(item.path);
-        if (bytes != null) {
-          archive.addFile(ArchiveFile(item.name, bytes.length, bytes));
+        final List<EnpMeasurementEntry> entries = [];
+        int measIndex = 1;
+
+        // Group total BKC files
+        final totalFiles = selectedFiles.where((f) => f.name.toLowerCase().endsWith('.total.bkc')).toList();
+        final filesToProcess = totalFiles.isNotEmpty ? totalFiles : selectedFiles;
+
+        for (final item in filesToProcess) {
+          final bkcBytes = await appState.webXiClient.downloadFile(item.path);
+          if (bkcBytes == null) continue;
+
+          final parentDir = item.path.substring(0, item.path.lastIndexOf('/'));
+          final baseName = item.name.replaceAll('.total.bkc', '').replaceAll('.bkc', '');
+
+          final loggingBytes = await appState.webXiClient.downloadFile('$parentDir/$baseName.logging.bkc');
+          final mp3Bytes = await appState.webXiClient.downloadFile('$parentDir/$baseName.mp3.bkc');
+          final statBytes = await appState.webXiClient.downloadFile('$parentDir/$baseName.statloggingbb.bkc');
+
+          final metaXml = await appState.webXiClient.downloadFile('$parentDir/$baseName.metadata.xml') ??
+              await appState.webXiClient.downloadFile('$parentDir/metadata.xml') ??
+              await appState.webXiClient.fetchMetadataSetupXml();
+          final setupXml = await appState.webXiClient.downloadFile('$parentDir/$baseName.setup.xml') ??
+              await appState.webXiClient.downloadFile('$parentDir/setup.xml') ??
+              await appState.webXiClient.fetchSetupXml();
+          final sysXml = await appState.webXiClient.downloadFile('$parentDir/$baseName.system.xml') ??
+              await appState.webXiClient.downloadFile('$parentDir/system.xml') ??
+              await appState.webXiClient.fetchSystemXml();
+
+          // Harvest attached annotations & markers from SLM
+          final Map<String, Uint8List> annotations = {};
+          Uint8List? slmMarkerBytes;
+
+          final dateStr = item.dateGroup?.replaceAll('-', '_') ??
+              (item.path.contains('/Data/') ? item.path.split('/Data/')[1].split('/')[0] : '');
+          final parts = item.path.split('/');
+          final measFolder = parts.length > 5 ? parts[5] : '';
+          final timestampStr = measFolder.contains(r'$') ? measFolder.split(r'$')[0] : baseName;
+
+          if (dateStr.isNotEmpty && timestampStr.isNotEmpty) {
+            final attachedNames = await appState.webXiClient.fetchAttachedAnnotations(
+              dateStr: dateStr,
+              timestampStr: timestampStr,
+            );
+            for (final attName in attachedNames) {
+              final attBytes = await appState.webXiClient.downloadAttachedFile(
+                dateStr: dateStr,
+                timestampStr: timestampStr,
+                fileName: attName,
+              );
+              if (attBytes != null) {
+                annotations[attName] = attBytes;
+                if (attName.toLowerCase().endsWith('.bkc')) {
+                  slmMarkerBytes = attBytes;
+                }
+              }
+            }
+          }
+
+          final markersBkc = slmMarkerBytes ??
+              (appState.markerEngine.markers.isNotEmpty
+                  ? MarkerBkcService.generateMarkersBkc(
+                      markers: appState.markerEngine.markers,
+                      measurementStartTime: item.modifiedDate,
+                    )
+                  : null);
+
+          final serial = appState.isConnected ? appState.deviceInfo.serialNumber : '2255-100868';
+          entries.add(EnpMeasurementEntry(
+            index: measIndex,
+            name: '$serial ${measIndex.toString().padLeft(2, "0")}',
+            guid: '00000000-0000-4000-8000-${item.modifiedDate.millisecondsSinceEpoch.toRadixString(16).padLeft(12, "0")}',
+            startTime: item.modifiedDate,
+            serialNumber: serial,
+            bkcBytes: bkcBytes,
+            markersBkc: markersBkc,
+            loggingBkc: loggingBytes,
+            mp3Bkc: mp3Bytes,
+            statLoggingBkc: statBytes,
+            metadataXml: metaXml,
+            setupXml: setupXml,
+            systemXml: sysXml,
+            attachedAnnotations: annotations.isNotEmpty ? annotations : null,
+          ));
+          measIndex++;
         }
-      }
 
-      // Also include active acoustic markers sidecar if available
-      if (appState.markerEngine.markers.isNotEmpty) {
-        final markerCsv = [
-          'Category,Label,StartTimestamp,EndTimestamp,DurationSeconds,IsAutoFlagged',
-          ...appState.markerEngine.markers.map((m) => m.toCsvRow()),
-        ].join('\n');
-        final markerBytes = markerCsv.codeUnits;
-        archive.addFile(ArchiveFile('measurement.markers.csv', markerBytes.length, markerBytes));
-      }
+        if (entries.isEmpty) {
+          if (mounted) {
+            StorageService.showNotification(
+              context,
+              'No valid .total.bkc measurement files could be read for project package.',
+              color: HbkgColors.amberWarning,
+            );
+          }
+          return;
+        }
 
-      final zipEncoder = ZipEncoder();
-      final zippedBytes = zipEncoder.encode(archive);
+        final projectName = appState.metadata.project.isNotEmpty
+            ? appState.metadata.project
+            : '${appState.fileNamePrefix}_Project_${DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first}';
 
-      if (zippedBytes != null && mounted) {
-        final timestampStr = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
-        final ext = format.toLowerCase();
-        final zipName = '${appState.fileNamePrefix}_ProjectPackage_$timestampStr.$ext';
-
-        await StorageService.saveFile(
-          context: context,
-          appState: appState,
-          fileName: zipName,
-          bytes: zippedBytes,
-          subFolder: 'Project_Packages',
+        final file = await EnpProjectExportService.exportProjectContainer(
+          projectName: projectName,
+          measurements: entries,
+          outputDirectory: targetDir,
+          isNoisePartner: format == 'np',
         );
+
+        if (mounted && file != null) {
+          StorageService.showNotification(
+            context,
+            'Exported ${format == "np" ? "Noise Partner (.np)" : "Enviro Noise Partner (.enp)"} with ${entries.length} measurement(s) to: ${file.path}',
+            icon: Icons.check_circle_outline,
+            color: HbkgColors.greenDark,
+            duration: const Duration(seconds: 5),
+          );
+        }
+      } else {
+        // ZIP format: bundle raw BKCs, companion XMLs, harvested annotations, and official markers
+        final archive = Archive();
+
+        for (final item in selectedFiles) {
+          final bytes = await appState.webXiClient.downloadFile(item.path);
+          if (bytes != null) {
+            archive.addFile(ArchiveFile(item.name, bytes.length, bytes));
+          }
+
+          // Harvest attached annotations for this measurement
+          final dateStr = item.dateGroup?.replaceAll('-', '_') ??
+              (item.path.contains('/Data/') ? item.path.split('/Data/')[1].split('/')[0] : '');
+          final parts = item.path.split('/');
+          final measFolder = parts.length > 5 ? parts[5] : '';
+          final timestampStr = measFolder.contains(r'$') ? measFolder.split(r'$')[0] : item.name.split('.').first;
+
+          if (dateStr.isNotEmpty && timestampStr.isNotEmpty) {
+            final attachedNames = await appState.webXiClient.fetchAttachedAnnotations(
+              dateStr: dateStr,
+              timestampStr: timestampStr,
+            );
+            for (final attName in attachedNames) {
+              final attBytes = await appState.webXiClient.downloadAttachedFile(
+                dateStr: dateStr,
+                timestampStr: timestampStr,
+                fileName: attName,
+              );
+              if (attBytes != null) {
+                archive.addFile(ArchiveFile('Annots/$attName', attBytes.length, attBytes));
+              }
+            }
+          }
+        }
+
+        // Include official markers.bkc and CSV sidecar if available
+        if (appState.markerEngine.markers.isNotEmpty) {
+          final officialMarkersBkc = MarkerBkcService.generateMarkersBkc(
+            markers: appState.markerEngine.markers,
+            measurementStartTime: appState.liveData?.measurementStartTime ?? DateTime.now(),
+          );
+          archive.addFile(ArchiveFile('markers.bkc', officialMarkersBkc.length, officialMarkersBkc));
+
+          final markerCsv = [
+            'Category,Label,StartTimestamp,EndTimestamp,DurationSeconds,IsAutoFlagged',
+            ...appState.markerEngine.markers.map((m) => m.toCsvRow()),
+          ].join('\n');
+          final markerBytes = markerCsv.codeUnits;
+          archive.addFile(ArchiveFile('measurement.markers.csv', markerBytes.length, markerBytes));
+        }
+
+        // Include README_HBKG_INFO.txt
+        final readmeText = EnpProjectExportService.generateReadmeInfoText(
+          projectName: appState.metadata.project.isNotEmpty ? appState.metadata.project : 'HBKG_Package',
+          projectId: '00000000-0000-4000-8000-${DateTime.now().millisecondsSinceEpoch.toRadixString(16).padLeft(12, "0")}',
+          measurements: [],
+        );
+        final readmeBytes = utf8.encode(readmeText);
+        archive.addFile(ArchiveFile('README_HBKG_INFO.txt', readmeBytes.length, readmeBytes));
+
+        final zipEncoder = ZipEncoder();
+        final zippedBytes = zipEncoder.encode(archive);
+
+        if (zippedBytes != null && mounted) {
+          final timestampStr = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
+          final zipName = '${appState.fileNamePrefix}_ProjectPackage_$timestampStr.zip';
+
+          await StorageService.saveFile(
+            context: context,
+            appState: appState,
+            fileName: zipName,
+            bytes: zippedBytes,
+            subFolder: 'Project_Packages',
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -283,7 +455,9 @@ class _DeviceFilesScreenState extends State<DeviceFilesScreen> {
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        const SlmGpsStatusBadge(compact: true),
                         if (slmFiles.isNotEmpty) ...[
                           OutlinedButton.icon(
                             icon: Icon(
@@ -308,18 +482,8 @@ class _DeviceFilesScreenState extends State<DeviceFilesScreen> {
                               onPressed: _isDownloadingBulk ? null : () => _downloadSelectedFiles(appState, slmFiles),
                             ),
                             PopupMenuButton<String>(
-                              tooltip: 'Select Project Package format (.zip)',
+                              tooltip: 'Select Project Package format (.zip / .enp / .np)',
                               onSelected: (fmt) {
-                                if (fmt == 'enp' || fmt == 'np') {
-                                  StorageService.showNotification(
-                                    context,
-                                    'Proprietary .${fmt.toUpperCase()} 7-Zip project export is not implemented yet. Please use .ZIP Compressed Archive to package instrument files.',
-                                    icon: Icons.info_outline,
-                                    color: HbkgColors.amberWarning,
-                                    duration: const Duration(seconds: 5),
-                                  );
-                                  return;
-                                }
                                 _downloadAsProjectPackage(appState, slmFiles, format: fmt);
                               },
                               child: Container(
@@ -357,9 +521,9 @@ class _DeviceFilesScreenState extends State<DeviceFilesScreen> {
                                   value: 'enp',
                                   child: Row(
                                     children: [
-                                      Icon(Icons.folder_zip_outlined, color: Colors.white38, size: 16),
+                                      Icon(Icons.folder_zip, color: Colors.cyanAccent, size: 16),
                                       SizedBox(width: 8),
-                                      Text('.ENP Project (Not Implemented)', style: TextStyle(color: Colors.white38)),
+                                      Text('.ENP Project (Enviro Noise Partner)'),
                                     ],
                                   ),
                                 ),
@@ -367,9 +531,9 @@ class _DeviceFilesScreenState extends State<DeviceFilesScreen> {
                                   value: 'np',
                                   child: Row(
                                     children: [
-                                      Icon(Icons.folder_zip_outlined, color: Colors.white38, size: 16),
+                                      Icon(Icons.folder_zip, color: Colors.amberAccent, size: 16),
                                       SizedBox(width: 8),
-                                      Text('.NP Project (Not Implemented)', style: TextStyle(color: Colors.white38)),
+                                      Text('.NP Project (Noise Partner)'),
                                     ],
                                   ),
                                 ),
@@ -490,7 +654,7 @@ class _DeviceFilesScreenState extends State<DeviceFilesScreen> {
                                   final someDateSelected = filesInDate.any((f) => _selectedPaths.contains(f.path));
 
                                   return ExpansionTile(
-                                    initiallyExpanded: idx == 0,
+                                    initiallyExpanded: false,
                                     leading: Checkbox(
                                       value: allDateSelected ? true : (someDateSelected ? null : false),
                                       tristate: true,
@@ -561,11 +725,17 @@ class _DeviceFilesScreenState extends State<DeviceFilesScreen> {
                                                     }
                                                   },
                                                 ),
-                                              IconButton(
-                                                icon: const Icon(Icons.download_for_offline_outlined),
-                                                tooltip: 'Download file to Working Folder',
-                                                onPressed: () => appState.downloadSlmFile(context, file),
-                                              ),
+                                               if (file.name.endsWith('.bkc'))
+                                                 IconButton(
+                                                   icon: const Icon(Icons.archive_outlined, color: HbkgColors.blueSecondary),
+                                                   tooltip: 'Export .enp / .np Project or Geotagged BKC Bundle',
+                                                   onPressed: () => _openBkcExportModal(context, file, appState),
+                                                 ),
+                                               IconButton(
+                                                 icon: const Icon(Icons.download_for_offline_outlined),
+                                                 tooltip: 'Download file to Working Folder',
+                                                 onPressed: () => appState.downloadSlmFile(context, file),
+                                               ),
                                               IconButton(
                                                 icon: const Icon(Icons.delete_outline, color: HbkgColors.redOverload),
                                                 tooltip: 'Delete from SLM (Level 3 Confirmation)',
@@ -610,5 +780,64 @@ class _DeviceFilesScreenState extends State<DeviceFilesScreen> {
     if (total < 1024) return '$total B';
     if (total < 1024 * 1024) return '${(total / 1024).toStringAsFixed(1)} KB';
     return '${(total / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  Future<void> _openBkcExportModal(BuildContext context, SlmFileItem file, AppState appState) async {
+    StorageService.showNotification(
+      context,
+      'Reading ${file.name} for export...',
+      icon: Icons.hourglass_top,
+      color: HbkgColors.blueSecondary,
+    );
+
+    Uint8List? bytes;
+    if (appState.isConnected) {
+      bytes = await appState.webXiClient.downloadFile(file.path);
+    } else {
+      final templateFile = File('misc/save/2026_10_26_00_21_05.total.bkc');
+      if (templateFile.existsSync()) {
+        bytes = templateFile.readAsBytesSync();
+      } else {
+        bytes = Uint8List.fromList('SIMULATED_DEMO_BKC_DATA'.codeUnits);
+      }
+    }
+
+    if (bytes == null || bytes.isEmpty) {
+      if (context.mounted) {
+        StorageService.showNotification(
+          context,
+          'Failed to retrieve ${file.name} from SLM',
+          isError: true,
+          color: HbkgColors.redOverload,
+        );
+      }
+      return;
+    }
+
+    final baseName = file.name.replaceAll('.total.bkc', '').replaceAll('.bkc', '');
+
+    Uint8List? metaXml;
+    Uint8List? setupXml;
+    Uint8List? sysXml;
+    if (appState.isConnected && file.path.contains('/')) {
+      final parentDir = file.path.substring(0, file.path.lastIndexOf('/'));
+      metaXml = await appState.webXiClient.downloadFile('$parentDir/$baseName.metadata.xml') ??
+                await appState.webXiClient.downloadFile('$parentDir/metadata.xml');
+      setupXml = await appState.webXiClient.downloadFile('$parentDir/$baseName.setup.xml') ??
+                 await appState.webXiClient.downloadFile('$parentDir/setup.xml');
+      sysXml = await appState.webXiClient.downloadFile('$parentDir/$baseName.system.xml') ??
+               await appState.webXiClient.downloadFile('$parentDir/system.xml');
+    }
+
+    if (context.mounted) {
+      await BkcExportOptionsDialog.show(
+        context,
+        baseName: baseName,
+        rawBkcBytes: bytes,
+        metadataXml: metaXml,
+        setupXml: setupXml,
+        systemXml: sysXml,
+      );
+    }
   }
 }

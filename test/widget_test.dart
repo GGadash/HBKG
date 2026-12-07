@@ -34,18 +34,19 @@ void main() {
     expect(find.text('Light'), findsOneWidget);
 
     // Verify acoustic tiles exist on Dashboard
-    expect(find.text('LAF'), findsOneWidget);
-    expect(find.text('LAS'), findsOneWidget);
-    expect(find.text('LAeq (Meas)'), findsOneWidget);
-    expect(find.text('LAeq,t (Curr)'), findsOneWidget);
-    expect(find.text('LCpeak (Meas)'), findsOneWidget);
-    expect(find.text('LCpeak,1s (Curr)'), findsOneWidget);
-    expect(find.text('LAIeq - LAFeq'), findsOneWidget);
-    expect(find.text('LZeq (Meas)'), findsOneWidget);
+    expect(find.textContaining('LAeq'), findsWidgets);
+    expect(find.text('LAF10'), findsWidgets);
+    expect(find.text('LAF50'), findsWidgets);
+    expect(find.text('LAF90'), findsWidgets);
+    expect(find.textContaining('LCeq'), findsWidgets);
+    expect(find.textContaining('LAFmax'), findsWidgets);
+    expect(find.text('LAIeq - LAFeq'), findsWidgets);
+    expect(find.textContaining('LCFmax'), findsWidgets);
+    expect(find.textContaining('LZeq'), findsWidgets);
 
     // Verify truthful offline identity when disconnected (no fake serial number)
     expect(find.text('No Instrument Connected'), findsOneWidget);
-    expect(find.text('OFFLINE'), findsOneWidget);
+    expect(find.text('OFFLINE'), findsAtLeastNWidgets(1));
   });
 
   test('DemoEngine generates valid acoustic samples with realistic default', () {

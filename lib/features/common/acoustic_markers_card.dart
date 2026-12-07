@@ -2,9 +2,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/app_state.dart';
+import '../../core/models/acoustic_annotation.dart';
 import '../../core/models/marker_model.dart';
 import '../../core/utils/storage_service.dart';
 import '../../theme/hbkg_style.dart';
+import '../metadata/widgets/all_annotations_dialog.dart';
+import 'acoustic_annotations_toolbar.dart';
 
 /// Reusable Acoustic Event Markings Card conforming to ENP and Acoustic Standards.
 /// Provides M1–M4 event marking channels, pre-delay buffer (back-erase),
@@ -38,6 +41,9 @@ class AcousticMarkersCard extends StatelessWidget {
 
     final timestampStr = now.toIso8601String().replaceAll(':', '-').split('.').first;
     final baseName = '${appState.fileNamePrefix}_AcousticMarkers_$timestampStr';
+    final annotations = appState.allSessionAnnotations.isNotEmpty
+        ? appState.allSessionAnnotations
+        : appState.annotations;
 
     // 1. Prepare JSON content
     final jsonContent = const JsonEncoder.withIndent('  ').convert({
@@ -46,12 +52,22 @@ class AcousticMarkersCard extends StatelessWidget {
       'postDelaySeconds': engine.postDelaySeconds,
       'totalMarkers': engine.markers.length,
       'markers': engine.markers.map((m) => m.toJson()).toList(),
+      if (annotations.isNotEmpty) ...{
+        'totalAnnotations': annotations.length,
+        'annotations': annotations.map((a) => a.toJson()).toList(),
+      },
     });
 
     // 2. Prepare CSV content
     final csvLines = [
       AcousticMarker.csvHeader(),
       ...engine.markers.map((m) => m.toCsvRow()),
+      if (annotations.isNotEmpty) ...[
+        '',
+        '# --- Field Survey Annotations & Observations ---',
+        AcousticAnnotation.csvHeader(),
+        ...annotations.map((a) => a.toCsvRow()),
+      ],
     ].join('\n');
 
     // Save JSON sidecar
@@ -172,7 +188,7 @@ class AcousticMarkersCard extends StatelessWidget {
                   children: [
                     const Icon(Icons.bookmark_outline, size: 18, color: HbkgColors.greenLive),
                     const Text(
-                      'Acoustic Event Markings',
+                      'Acoustic Event Markers',
                       style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
                     ),
                     Container(
@@ -229,14 +245,7 @@ class AcousticMarkersCard extends StatelessWidget {
                         ),
                         icon: const Icon(Icons.delete_sweep_outlined, size: 13),
                         label: const Text('Clear', style: TextStyle(fontSize: 10.5)),
-                        onPressed: () {
-                          engine.clear();
-                          StorageService.showNotification(
-                            context,
-                            'All markers cleared from active session memory.',
-                            icon: Icons.delete_outline,
-                          );
-                        },
+                        onPressed: () => _promptClearMarkers(context, appState, engine),
                       ),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
@@ -361,57 +370,89 @@ class AcousticMarkersCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
 
-            // 4-Channel Compact Marker Buttons (M1 Ambient, M2 Residual, M3 Background, M4 Exclude)
-            Row(
-              children: [
-                Expanded(
-                  child: _buildSmallMarkerButton(
-                    category: MarkerCategory.m1,
-                    label: engine.getLabel(MarkerCategory.m1),
-                    shortCode: 'M1',
-                    color: MarkerCategory.m1.color,
-                    isActive: engine.isCategoryActive(MarkerCategory.m1),
-                    elapsedSeconds: engine.getActiveElapsedSeconds(MarkerCategory.m1),
-                    onTap: () => engine.toggleMarker(MarkerCategory.m1),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _buildSmallMarkerButton(
-                    category: MarkerCategory.m2,
-                    label: engine.getLabel(MarkerCategory.m2),
-                    shortCode: 'M2',
-                    color: MarkerCategory.m2.color,
-                    isActive: engine.isCategoryActive(MarkerCategory.m2),
-                    elapsedSeconds: engine.getActiveElapsedSeconds(MarkerCategory.m2),
-                    onTap: () => engine.toggleMarker(MarkerCategory.m2),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _buildSmallMarkerButton(
-                    category: MarkerCategory.m3,
-                    label: engine.getLabel(MarkerCategory.m3),
-                    shortCode: 'M3',
-                    color: MarkerCategory.m3.color,
-                    isActive: engine.isCategoryActive(MarkerCategory.m3),
-                    elapsedSeconds: engine.getActiveElapsedSeconds(MarkerCategory.m3),
-                    onTap: () => engine.toggleMarker(MarkerCategory.m3),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _buildSmallMarkerButton(
-                    category: MarkerCategory.exclude,
-                    label: engine.getLabel(MarkerCategory.exclude),
-                    shortCode: 'M4',
-                    color: MarkerCategory.exclude.color,
-                    isActive: engine.isCategoryActive(MarkerCategory.exclude),
-                    elapsedSeconds: engine.getActiveElapsedSeconds(MarkerCategory.exclude),
-                    onTap: () => engine.toggleMarker(MarkerCategory.exclude),
-                  ),
-                ),
-              ],
+            // Split Marker & Field Annotation Control Bar (M1–M4 on Left, Big Annotation Button on Right)
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final bool isNarrow = constraints.maxWidth < 680;
+
+                final markerButtonsRow = Row(
+                  children: [
+                    Expanded(
+                      child: _buildSmallMarkerButton(
+                        category: MarkerCategory.m1,
+                        label: engine.getLabel(MarkerCategory.m1),
+                        shortCode: 'M1',
+                        color: MarkerCategory.m1.color,
+                        isActive: engine.isCategoryActive(MarkerCategory.m1),
+                        elapsedSeconds: engine.getActiveElapsedSeconds(MarkerCategory.m1),
+                        onTap: () => engine.toggleMarker(MarkerCategory.m1),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: _buildSmallMarkerButton(
+                        category: MarkerCategory.m2,
+                        label: engine.getLabel(MarkerCategory.m2),
+                        shortCode: 'M2',
+                        color: MarkerCategory.m2.color,
+                        isActive: engine.isCategoryActive(MarkerCategory.m2),
+                        elapsedSeconds: engine.getActiveElapsedSeconds(MarkerCategory.m2),
+                        onTap: () => engine.toggleMarker(MarkerCategory.m2),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: _buildSmallMarkerButton(
+                        category: MarkerCategory.m3,
+                        label: engine.getLabel(MarkerCategory.m3),
+                        shortCode: 'M3',
+                        color: MarkerCategory.m3.color,
+                        isActive: engine.isCategoryActive(MarkerCategory.m3),
+                        elapsedSeconds: engine.getActiveElapsedSeconds(MarkerCategory.m3),
+                        onTap: () => engine.toggleMarker(MarkerCategory.m3),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: _buildSmallMarkerButton(
+                        category: MarkerCategory.exclude,
+                        label: engine.getLabel(MarkerCategory.exclude),
+                        shortCode: 'M4',
+                        color: MarkerCategory.exclude.color,
+                        isActive: engine.isCategoryActive(MarkerCategory.exclude),
+                        elapsedSeconds: engine.getActiveElapsedSeconds(MarkerCategory.exclude),
+                        onTap: () => engine.toggleMarker(MarkerCategory.exclude),
+                      ),
+                    ),
+                  ],
+                );
+
+                if (isNarrow) {
+                  return Column(
+                    children: [
+                      markerButtonsRow,
+                      const SizedBox(height: 6),
+                      _buildAnnotationButtonsRightSection(context, appState, isDark, isFullWidth: true),
+                    ],
+                  );
+                }
+
+                return Row(
+                  children: [
+                    Expanded(
+                      child: markerButtonsRow,
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      width: 1.2,
+                      height: 38,
+                      color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
+                    ),
+                    const SizedBox(width: 8),
+                    _buildAnnotationButtonsRightSection(context, appState, isDark),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 8),
 
@@ -837,12 +878,16 @@ class AcousticMarkersCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  Text(
-                    shortCode,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: isActive ? Colors.white : color,
+                  Flexible(
+                    child: Text(
+                      shortCode,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: isActive ? Colors.white : color,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
@@ -863,6 +908,114 @@ class AcousticMarkersCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildAnnotationButtonsRightSection(
+    BuildContext context,
+    AppState appState,
+    bool isDark, {
+    bool isFullWidth = false,
+  }) {
+    final totalSessionCount = appState.allSessionAnnotations.length;
+
+    final viewAllBtn = Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => showDialog(
+          context: context,
+          builder: (_) => const AllAnnotationsDialog(),
+        ),
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          decoration: BoxDecoration(
+            color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
+              width: 0.8,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Tooltip(
+            message: 'View All Field Annotations & 90-Day Archive',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.list_alt, size: 16, color: HbkgColors.greenLive),
+                if (totalSessionCount > 0) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    '$totalSessionCount',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      color: HbkgColors.greenLive,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        AcousticAnnotationsToolbar(
+          appState: appState,
+          isCompact: compact || (isFullWidth && MediaQuery.of(context).size.width < 500),
+        ),
+        viewAllBtn,
+      ],
+    );
+  }
+
+  void _promptClearMarkers(BuildContext context, AppState appState, MarkerEngine engine) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear Acoustic Markers'),
+        content: const Text(
+          'Do you want to archive current acoustic markers before clearing, or discard them completely from active session memory?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
+            child: const Text('Discard & Clear'),
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              engine.clear();
+              StorageService.showNotification(
+                context,
+                'Acoustic markers discarded.',
+                icon: Icons.delete_outline,
+              );
+            },
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: HbkgColors.greenDark),
+            child: const Text('Save & Clear'),
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await appState.archiveAndClearCurrentMarkers(
+                reason: 'User manual clear with archive',
+                context: context,
+              );
+            },
+          ),
+        ],
       ),
     );
   }

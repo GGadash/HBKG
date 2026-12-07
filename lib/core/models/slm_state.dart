@@ -54,6 +54,28 @@ class SlmDeviceInfo {
     this.activeProfile = 'Default',
   });
 
+  SlmDeviceInfo copyWith({
+    String? model,
+    String? serialNumber,
+    String? firmwareVersion,
+    String? ipAddress,
+    int? batteryPercent,
+    bool? isExternalPower,
+    int? storagePercent,
+    String? activeProfile,
+  }) {
+    return SlmDeviceInfo(
+      model: model ?? this.model,
+      serialNumber: serialNumber ?? this.serialNumber,
+      firmwareVersion: firmwareVersion ?? this.firmwareVersion,
+      ipAddress: ipAddress ?? this.ipAddress,
+      batteryPercent: batteryPercent ?? this.batteryPercent,
+      isExternalPower: isExternalPower ?? this.isExternalPower,
+      storagePercent: storagePercent ?? this.storagePercent,
+      activeProfile: activeProfile ?? this.activeProfile,
+    );
+  }
+
   static const SlmDeviceInfo empty = SlmDeviceInfo(
     model: 'No Instrument Connected',
     serialNumber: 'None',

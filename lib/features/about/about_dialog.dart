@@ -5,6 +5,8 @@ import '../../core/constants/app_constants.dart';
 import '../../theme/hbkg_style.dart';
 import '../common/artistic_badges.dart';
 import '../common/disclaimer_dialog.dart';
+import '../common/permissions_guidance_dialog.dart';
+import '../common/welcome_help_dialog.dart';
 
 void showHbkgAboutDialog(BuildContext context) {
   final primaryColor = Theme.of(context).colorScheme.primary;
@@ -45,6 +47,20 @@ void showHbkgAboutDialog(BuildContext context) {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.asset(
+                    'assets/images/hbkg_logo.png',
+                    height: 72,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+            ),
             const Text(
               AppConstants.appFullName,
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
@@ -112,6 +128,11 @@ void showHbkgAboutDialog(BuildContext context) {
                   const SizedBox(height: 4),
                   Text(
                     'HBKG Sound Level Meter Studio is under active construction and continuous development.\n\n'
+                    '⚠️ Experimental Features & Proprietary File Notice:\n'
+                    '• Marker export, .enp / .np project archive generation, and Web-XI SLM hardware marker synchronization are experimental features under reverse-engineering development.\n'
+                    '• Generated project files (.enp) and pushed marker files may not open or display as expected in official Brüel & Kjær desktop applications (such as Enviro Noise Partner for Windows).\n'
+                    '• Some features may not work at all or function partially while active development is underway.\n'
+                    '• For certified reporting and legal records, please utilize standard IEEE CSV, Excel, or JSON export logs.\n\n'
                     'Explore other related acoustic, signal processing, and sound measurement tools and companion utilities under the GitHub user profile GGadash.\n\n'
                     'To comment, review, discuss features, report issues, or suggest improvements, join the discussions and issue tracker on GitHub.',
                     style: TextStyle(fontSize: 11, height: 1.35, color: HbkgColors.adaptiveTextSecondary(ctx)),
@@ -187,11 +208,29 @@ void showHbkgAboutDialog(BuildContext context) {
               style: TextStyle(fontSize: 11, height: 1.4, color: HbkgColors.adaptiveTextSecondary(ctx)),
             ),
             const SizedBox(height: 8),
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-              icon: const Icon(Icons.warning_amber_rounded, size: 14, color: Colors.amber),
-              label: const Text('View Full Safety & Legal Disclaimer', style: TextStyle(fontSize: 11)),
-              onPressed: () => showDisclaimerDialog(ctx),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                  icon: const Icon(Icons.warning_amber_rounded, size: 14, color: Colors.amber),
+                  label: const Text('View Full Safety & Legal Disclaimer', style: TextStyle(fontSize: 11)),
+                  onPressed: () => showDisclaimerDialog(ctx),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                  icon: const Icon(Icons.security, size: 14, color: HbkgColors.blueSecondary),
+                  label: const Text('App Permissions & Access', style: TextStyle(fontSize: 11)),
+                  onPressed: () => PermissionsGuidanceDialog.show(ctx),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                  icon: const Icon(Icons.help_outline, size: 14, color: Colors.greenAccent),
+                  label: const Text('Help, Wiki & Guides', style: TextStyle(fontSize: 11)),
+                  onPressed: () => WelcomeHelpDialog.show(ctx),
+                ),
+              ],
             ),
           ],
         ),

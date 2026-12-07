@@ -36,7 +36,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
       await tester.pumpAndSettle();
 
       // 1. MobileExportView must be active, desktop master card must NOT be present
@@ -71,7 +71,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
       await tester.pumpAndSettle();
 
       // Tap Excel Workbook
@@ -109,7 +109,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
       await tester.pumpAndSettle();
 
       // Toggle Spectrum Bands switch
@@ -133,7 +133,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
       await tester.pumpAndSettle();
 
       // Initial format is CSV -> filename preview ends with .csv
@@ -174,7 +174,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
       await tester.pumpAndSettle();
 
       final BuildContext context = tester.element(find.byType(ExportScreen));
@@ -204,7 +204,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
       await tester.pumpAndSettle();
 
       final BuildContext context = tester.element(find.byType(ExportScreen));
@@ -237,7 +237,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
       await tester.pumpAndSettle();
 
       // Verify MobileExportView is rendered cleanly in phone landscape
@@ -252,7 +252,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
       await tester.pumpAndSettle();
 
       // Desktop layout must NOT have MobileExportView

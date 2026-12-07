@@ -90,6 +90,30 @@ Future<void> main() async {
     );
 
     // -------------------------------------------------------------
+    // Test 3b: Physical Battery Telemetry & Charging State
+    // -------------------------------------------------------------
+    int? batteryCharged;
+    int? batteryCurrent;
+    int? batteryVoltage;
+    try {
+      final batRes = await client.get(Uri.parse('$baseUrl/WebXi/Device/Battery')).timeout(const Duration(seconds: 2));
+      if (batRes.statusCode == 200) {
+        final batJson = jsonDecode(batRes.body);
+        batteryCharged = batJson['Charged'] as int?;
+        batteryCurrent = batJson['Current'] as int?;
+        batteryVoltage = batJson['Voltage'] as int?;
+      }
+    } catch (_) {}
+
+    final isBatteryValid = batteryCharged != null && batteryCharged >= 0 && batteryCharged <= 100;
+    final isCharging = (batteryCurrent ?? 0) > 0;
+    reportTest(
+      'Physical Battery Telemetry & Real-Time Charging Gauge',
+      isBatteryValid,
+      'Level: $batteryCharged%, Current: ${batteryCurrent ?? 0} mA (${isCharging ? "Charging" : "Discharging"}), Voltage: ${batteryVoltage != null ? (batteryVoltage / 1000.0).toStringAsFixed(2) : "N/A"} V',
+    );
+
+    // -------------------------------------------------------------
     // Test 4: Physical SLM Measurement State Machine
     // -------------------------------------------------------------
     String stateStr = 'Unknown';

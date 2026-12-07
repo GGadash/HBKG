@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/app_state.dart';
 import '../../core/models/app_metadata.dart';
 import '../../theme/hbkg_style.dart';
+import '../common/slm_gps_status_badge.dart';
 
 /// Interactive modal dialog for viewing, editing, and synchronizing SLM metadata,
 /// GPS geolocation, and field visibility toggles.
@@ -171,16 +172,59 @@ class _MetadataDialogContentState extends State<_MetadataDialogContent> {
         _lonController.text = appState.metadata.longitude!.toStringAsFixed(6);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Acquired Location: ${appState.metadata.gpsFormatted}'),
+            content: Text('Acquired Host (Mobile/PC) Location: ${appState.metadata.gpsFormatted}'),
             backgroundColor: HbkgColors.greenDark,
           ),
         );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Unable to acquire location automatically (Wi-Fi/GPS provider unreachable). You can use "Push Default HQ Location" or enter coordinates manually.'),
+            content: Text('Unable to acquire host location automatically (Wi-Fi/GPS provider unreachable). You can use "Push Default HQ Location" or enter coordinates manually.'),
             backgroundColor: Colors.orange,
             duration: Duration(seconds: 4),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _acquireSlmGps(AppState appState) async {
+    if (!appState.isConnected) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('SLM is offline. Connect instrument to acquire its internal GPS.'), backgroundColor: Colors.orange),
+      );
+      return;
+    }
+    setState(() => _isAcquiringGps = true);
+    await appState.refreshSlmGpsStatus();
+    setState(() => _isAcquiringGps = false);
+
+    final about = appState.slmAboutData;
+    if (about != null && about.hasValidGps) {
+      _latController.text = about.latitude!.toStringAsFixed(6);
+      _lonController.text = about.longitude!.toStringAsFixed(6);
+      if (about.altitude != null && about.altitude! > -1e+300) {
+        _altController.text = about.altitude!.toStringAsFixed(1);
+      }
+      await appState.updateMetadata(appState.metadata.copyWith(
+        latitude: about.latitude,
+        longitude: about.longitude,
+        altitude: about.altitude,
+      ));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Acquired SLM GPS: ${about.formattedLatitude}, ${about.formattedLongitude} (${about.formattedPrecision})'),
+            backgroundColor: HbkgColors.greenDark,
+          ),
+        );
+      }
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('SLM has not acquired a valid satellite fix yet (Sequences 141 & 142 empty).'),
+            backgroundColor: Colors.amber,
           ),
         );
       }
@@ -244,12 +288,16 @@ class _MetadataDialogContentState extends State<_MetadataDialogContent> {
               ],
             ),
           ),
-          if (_isSyncing)
+          const SizedBox(width: 8),
+          const SlmGpsStatusBadge(),
+          if (_isSyncing) ...[
+            const SizedBox(width: 8),
             const SizedBox(
               width: 18,
               height: 18,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
+          ],
         ],
       ),
       content: SizedBox(
@@ -443,9 +491,17 @@ class _MetadataDialogContentState extends State<_MetadataDialogContent> {
                                   height: 12,
                                   child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                                 )
-                              : const Icon(Icons.gps_fixed, size: 13),
-                          label: const Text('Acquire Location', style: TextStyle(fontSize: 11)),
+                              : const Icon(Icons.smartphone, size: 13),
+                          label: const Text('Acquire Host (Mobile/PC) GPS', style: TextStyle(fontSize: 11)),
                           onPressed: _isAcquiringGps ? null : () => _acquireLocation(appState),
+                        ),
+                        FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(Icons.satellite_alt, size: 13, color: Colors.greenAccent),
+                          label: const Text('Acquire SLM GPS', style: TextStyle(fontSize: 11)),
+                          onPressed: _isAcquiringGps ? null : () => _acquireSlmGps(appState),
                         ),
                         FilledButton.tonalIcon(
                           style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),

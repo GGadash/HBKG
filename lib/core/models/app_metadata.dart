@@ -64,7 +64,7 @@ class AppMetadata {
     this.longitude = 79.926210,
     this.altitude,
     this.accuracy,
-    this.metadataAll = true,
+    this.metadataAll = false,
     this.selectedFields = const {
       MetadataField.gps,
       MetadataField.point,

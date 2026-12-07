@@ -26,8 +26,8 @@ void main() {
       expect(appState.defaultVideoPreset, equals('Slow'));
       expect(appState.defaultVideoProfile, equals('Still Image (Optimized)'));
       expect(appState.defaultVideoRateControl, equals('CRF'));
-      expect(appState.defaultCrfQuality, equals(18.0));
-      expect(appState.defaultCqQuality, equals(16.0));
+      expect(appState.defaultCrfQuality, equals(16.0));
+      expect(appState.defaultCqQuality, equals(14.0));
       expect(appState.defaultVideoFps, equals('4 FPS (1x Native Default)'));
 
       // Default audio settings: Disabled by default (No audio / Mute)

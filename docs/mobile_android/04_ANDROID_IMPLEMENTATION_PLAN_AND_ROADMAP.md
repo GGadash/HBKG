@@ -7,28 +7,48 @@ This document defines the structured, sequential implementation roadmap for deve
 ## 1. High-Level Phasing Overview
 
 ```mermaid
-gantt
-    title HBKG Android Mobile Implementation Roadmap
-    dateFormat  YYYY-MM-DD
-    section Phase 1: Architecture & Adaptive Shell
-    Responsive Breakpoints & Shell         :active, p1_1, 2026-10-15, 2d
-    Bottom Navigation Bar Implementation   :p1_2, after p1_1, 2d
-    section Phase 2: Mobile Dashboard
-    Vertical Adjustable Split View         :p2_1, after p1_2, 3d
-    Thumb Zone Controls & ISO Markers      :p2_2, after p2_1, 2d
-    section Phase 3: Mobile Frequency Engine
-    Portrait Frequency View                :p3_1, after p2_2, 2d
-    Landscape 36-Band Touch Scrubber       :p3_2, after p3_1, 3d
-    section Phase 4: Remote Screen & Gestures
-    Pinch-to-Zoom & Touch Forwarding       :p4_1, after p3_2, 2d
-    Floating Recording Bar & Bottom Sheet  :p4_2, after p4_1, 2d
-    section Phase 5: Android Platform Services
-    Scoped Storage & Share Sheet Intents   :p5_1, after p4_2, 2d
-    Foreground Service & Notifications     :p5_2, after p5_1, 3d
-    section Phase 6: Verification & Release
-    Mobile Widget Tests                    :p6_1, after p5_2, 2d
-    Android Release APK Compilation        :p6_2, after p6_1, 1d
+flowchart TD
+    classDef done fill:#1e293b,stroke:#059669,stroke-width:2px,color:#34d399;
+    classDef inprog fill:#1e293b,stroke:#0284c7,stroke-width:2px,color:#38bdf8;
+    classDef pending fill:#1e293b,stroke:#64748b,stroke-width:1px,color:#94a3b8;
+
+    subgraph P1["Phase 1: Architecture & Adaptive Shell"]
+        P1_1["1.1 Responsive Breakpoints & Shell"]:::done --> P1_2["1.2 Bottom Navigation Bar (Material 3)"]:::done
+    end
+
+    subgraph P2["Phase 2: Mobile Dashboard"]
+        P2_1["2.1 Vertical Adjustable Split View"]:::done --> P2_2["2.2 Thumb Zone Controls & ISO Markers"]:::done
+    end
+
+    subgraph P3["Phase 3: Mobile Frequency Engine"]
+        P3_1["3.1 Portrait 1/3-Octave Frequency View"]:::done --> P3_2["3.2 Landscape 36-Band Touch Scrubber"]:::done
+    end
+
+    subgraph P4["Phase 4: Remote Screen & Gestures"]
+        P4_1["4.1 Pinch-to-Zoom & Touch Forwarding"]:::done --> P4_2["4.2 Floating Recording Bar & Bottom Sheet"]:::done
+    end
+
+    subgraph P5["Phase 5: Platform Services & Networking"]
+        P5_1["5.1 Scoped Storage & Share Intents"]:::done --> P5_2["5.2 Foreground Service & Network Discovery"]:::done
+    end
+
+    subgraph P6["Phase 6: Verification & Release"]
+        P6_1["6.1 Mobile Widget & Integration Tests"]:::done --> P6_2["6.2 Android APK Release Compilation"]:::pending
+    end
+
+    P1 --> P2 --> P3 --> P4 --> P5 --> P6
 ```
+
+### Phase Milestone Breakdown
+
+| Phase | Focus Area | Key Deliverables | Status |
+| :--- | :--- | :--- | :---: |
+| **Phase 1** | **Adaptive Shell** | Breakpoints (< 600 dp phone vs. $\ge 840$ dp desktop), Bottom Navigation Bar | `Completed` |
+| **Phase 2** | **Mobile Dashboard** | Vertical split view, Hero tiles, thumb zone controls, ISO 1996 markers | `Completed` |
+| **Phase 3** | **Frequency Engine** | Portrait condensed histogram, landscape scrubber crosshair, Z/C/A rules | `Completed` |
+| **Phase 4** | **Mirrored Console** | 125ms LCD stream, tactile 7-key D-pad, media recording bottom sheets | `Completed` |
+| **Phase 5** | **Platform Services** | Scoped storage, share sheet intents, subnet IP discovery, BLE service | `Completed` |
+| **Phase 6** | **Verification & APK** | Automated mobile test suite (196 tests passing), APK build setup | `In Progress` |
 
 ---
 

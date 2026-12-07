@@ -81,7 +81,8 @@ class _ScreenshotTourRunnerState extends State<ScreenshotTourRunner> {
     final appState = Provider.of<AppState>(navCtx, listen: false);
 
     // If active measurement file is available on disk, pre-load it for Saved mode
-    final bkcFile = File(r'C:\Users\Gadash\Downloads\2026_09_22_00_28_46.total.bkc');
+    final userProfile = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '';
+    final bkcFile = File('$userProfile${Platform.pathSeparator}Downloads${Platform.pathSeparator}2026_09_22_00_28_46.total.bkc');
     if (bkcFile.existsSync()) {
       try {
         final bkcBytes = await bkcFile.readAsBytes();
@@ -161,7 +162,7 @@ class _ScreenshotTourRunnerState extends State<ScreenshotTourRunner> {
     await Future.delayed(const Duration(milliseconds: 1200));
     await _capture('08_frequency_analysis_saved_mode.png');
 
-    // 09: Frequency Analysis (Extended Range 0-140 dB)
+    // 09: Frequency Analysis (Extended Range -40 to 140 dB)
     print('[TOUR] Capturing 09: Frequency Analysis (Extended Range)');
     _extendRangeNotifier.value = true;
     await Future.delayed(const Duration(milliseconds: 800));

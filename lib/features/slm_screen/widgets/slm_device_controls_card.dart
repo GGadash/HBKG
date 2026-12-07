@@ -39,6 +39,7 @@ class SlmDeviceControlsCard extends StatelessWidget {
     final appState = context.watch<AppState>();
     final isMeasuring = appState.slmState == SlmMeasurementState.measuring;
     final isArmed = appState.isKeypadArmed;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryColor = Theme.of(context).colorScheme.primary;
 
     return Card(
@@ -192,9 +193,21 @@ class SlmDeviceControlsCard extends StatelessWidget {
                         width: 270,
                         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF14181F),
+                          color: isDark ? const Color(0xFF14181F) : const Color(0xFFF1F5F9),
                           borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: Colors.white12, width: 1.5),
+                          border: Border.all(
+                            color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
+                            width: 1.5,
+                          ),
+                          boxShadow: isDark
+                              ? null
+                              : [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.06),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
                         ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -204,6 +217,7 @@ class SlmDeviceControlsCard extends StatelessWidget {
                               icon: Icons.arrow_upward,
                               label: 'UP',
                               shortcut: '↑',
+                              isDark: isDark,
                               onTap: () => _handleGuardedKey(context, appState, () => appState.sendSlmKey('Up')),
                             ),
                             const SizedBox(height: 8),
@@ -216,6 +230,7 @@ class SlmDeviceControlsCard extends StatelessWidget {
                                   icon: Icons.arrow_back,
                                   label: 'LEFT',
                                   shortcut: '←',
+                                  isDark: isDark,
                                   onTap: () => _handleGuardedKey(context, appState, () => appState.sendSlmKey('Left')),
                                 ),
                                 const SizedBox(width: 12),
@@ -224,6 +239,7 @@ class SlmDeviceControlsCard extends StatelessWidget {
                                   label: 'MENU',
                                   shortcut: 'Enter',
                                   isCenterMenu: true,
+                                  isDark: isDark,
                                   onTap: () => _handleGuardedKey(context, appState, () async {
                                     await appState.sendSlmKey('Menu');
                                     if (context.mounted) {
@@ -236,6 +252,7 @@ class SlmDeviceControlsCard extends StatelessWidget {
                                   icon: Icons.arrow_forward,
                                   label: 'RIGHT',
                                   shortcut: '→',
+                                  isDark: isDark,
                                   onTap: () => _handleGuardedKey(context, appState, () => appState.sendSlmKey('Right')),
                                 ),
                               ],
@@ -247,6 +264,7 @@ class SlmDeviceControlsCard extends StatelessWidget {
                               icon: Icons.arrow_downward,
                               label: 'DOWN',
                               shortcut: '↓',
+                              isDark: isDark,
                               onTap: () => _handleGuardedKey(context, appState, () => appState.sendSlmKey('Down')),
                             ),
 
@@ -260,6 +278,7 @@ class SlmDeviceControlsCard extends StatelessWidget {
                                 _buildStopButton(
                                   isMeasuring: isMeasuring,
                                   shortcut: 'Esc',
+                                  isDark: isDark,
                                   onTap: () => _handleGuardedKey(context, appState, () async {
                                     final approved = await SafetyInterlock.confirmAction(
                                       context: context,
@@ -268,8 +287,8 @@ class SlmDeviceControlsCard extends StatelessWidget {
                                       level: SafetyLevel.level2SafeWrite,
                                     );
                                     if (approved) {
-                                      appState.stopMeasurement();
-                                      if (context.mounted) _showToast(context, 'SLM: Measurement stopped');
+                                      await appState.stopMeasurement(context: context);
+                                      if (context.mounted && isMeasuring) _showToast(context, 'SLM: Measurement stopped');
                                     }
                                   }),
                                 ),
@@ -278,6 +297,7 @@ class SlmDeviceControlsCard extends StatelessWidget {
                                 _buildStartPauseButton(
                                   isMeasuring: isMeasuring,
                                   shortcut: 'Space',
+                                  isDark: isDark,
                                   onTap: () => _handleGuardedKey(context, appState, () async {
                                     final approved = await SafetyInterlock.confirmAction(
                                       context: context,
@@ -304,19 +324,19 @@ class SlmDeviceControlsCard extends StatelessWidget {
                             Container(
                               padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
                               decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.04),
+                                color: isDark ? Colors.white.withValues(alpha: 0.04) : const Color(0xFFE2E8F0).withValues(alpha: 0.6),
                                 borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: Colors.white12),
+                                border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1)),
                               ),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Text(
+                                  Text(
                                     'CUSTOM BACK-ERASE PAUSE',
                                     style: TextStyle(
                                       fontSize: 8.5,
                                       fontWeight: FontWeight.bold,
-                                      color: Colors.white60,
+                                      color: isDark ? Colors.white60 : const Color(0xFF475569),
                                       letterSpacing: 0.5,
                                     ),
                                   ),
@@ -328,18 +348,21 @@ class SlmDeviceControlsCard extends StatelessWidget {
                                         context: context,
                                         appState: appState,
                                         seconds: 3,
+                                        isDark: isDark,
                                       ),
                                       const SizedBox(width: 8),
                                       _buildBackEraseButton(
                                         context: context,
                                         appState: appState,
                                         seconds: 7,
+                                        isDark: isDark,
                                       ),
                                       const SizedBox(width: 8),
                                       _buildBackEraseButton(
                                         context: context,
                                         appState: appState,
                                         seconds: 10,
+                                        isDark: isDark,
                                       ),
                                     ],
                                   ),
@@ -364,6 +387,7 @@ class SlmDeviceControlsCard extends StatelessWidget {
     required BuildContext context,
     required AppState appState,
     required int seconds,
+    bool isDark = true,
   }) {
     return Tooltip(
       message: 'Custom ${seconds}s Back-Erase Pause is not supported by SLM Web-XI firmware',
@@ -384,17 +408,26 @@ class SlmDeviceControlsCard extends StatelessWidget {
             width: 54,
             height: 32,
             decoration: BoxDecoration(
-              color: const Color(0xFF14171E),
+              color: isDark ? const Color(0xFF14171E) : Colors.white,
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: Colors.white24, width: 1.0),
+              border: Border.all(color: isDark ? Colors.white24 : const Color(0xFFCBD5E1), width: 1.0),
+              boxShadow: isDark
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.04),
+                        blurRadius: 2,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
             ),
             alignment: Alignment.center,
             child: Text(
               '⏮ ${seconds}s',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.bold,
-                color: Colors.white38,
+                color: isDark ? Colors.white38 : const Color(0xFF94A3B8),
                 fontFamily: 'monospace',
               ),
             ),
@@ -410,7 +443,21 @@ class SlmDeviceControlsCard extends StatelessWidget {
     required String shortcut,
     required VoidCallback onTap,
     bool isCenterMenu = false,
+    bool isDark = true,
   }) {
+    final bgColor = isDark
+        ? (isCenterMenu ? const Color(0xFF262E3B) : const Color(0xFF1E242F))
+        : (isCenterMenu ? const Color(0xFF2563EB) : Colors.white);
+    final borderColor = isDark
+        ? Colors.white24
+        : (isCenterMenu ? const Color(0xFF1D4ED8) : const Color(0xFFCBD5E1));
+    final iconColor = isDark
+        ? Colors.white
+        : (isCenterMenu ? Colors.white : const Color(0xFF1E293B));
+    final shortcutColor = isDark
+        ? Colors.white60
+        : (isCenterMenu ? Colors.white70 : const Color(0xFF64748B));
+
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -420,18 +467,27 @@ class SlmDeviceControlsCard extends StatelessWidget {
           width: isCenterMenu ? 56 : 46,
           height: 46,
           decoration: BoxDecoration(
-            color: isCenterMenu ? const Color(0xFF262E3B) : const Color(0xFF1E242F),
+            color: bgColor,
             borderRadius: isCenterMenu ? BorderRadius.circular(10) : BorderRadius.circular(24),
-            border: Border.all(color: Colors.white24, width: 1.2),
+            border: Border.all(color: borderColor, width: 1.2),
+            boxShadow: isDark
+                ? null
+                : [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.06),
+                      blurRadius: 3,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, color: Colors.white, size: isCenterMenu ? 20 : 18),
+              Icon(icon, color: iconColor, size: isCenterMenu ? 20 : 18),
               const SizedBox(height: 1),
               Text(
                 '[$shortcut]',
-                style: const TextStyle(fontSize: 8, color: Colors.white60, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                style: TextStyle(fontSize: 8, color: shortcutColor, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
               ),
             ],
           ),
@@ -444,6 +500,7 @@ class SlmDeviceControlsCard extends StatelessWidget {
     required bool isMeasuring,
     required String shortcut,
     required VoidCallback onTap,
+    bool isDark = true,
   }) {
     return Tooltip(
       message: 'Stop / Reset [$shortcut]',
@@ -456,12 +513,21 @@ class SlmDeviceControlsCard extends StatelessWidget {
             width: 58,
             height: 56,
             decoration: BoxDecoration(
-              color: const Color(0xFF1E242F),
+              color: isDark ? const Color(0xFF1E242F) : Colors.white,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                color: isMeasuring ? HbkgColors.redOverload : Colors.white24,
+                color: isMeasuring ? HbkgColors.redOverload : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
                 width: 1.5,
               ),
+              boxShadow: isDark
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.06),
+                        blurRadius: 3,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -470,14 +536,19 @@ class SlmDeviceControlsCard extends StatelessWidget {
                   width: 16,
                   height: 16,
                   decoration: BoxDecoration(
-                    color: isMeasuring ? HbkgColors.redOverload : Colors.white,
+                    color: isMeasuring ? HbkgColors.redOverload : (isDark ? Colors.white : const Color(0xFF1E293B)),
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   '[$shortcut]',
-                  style: const TextStyle(fontSize: 9, color: Colors.white60, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                  style: TextStyle(
+                    fontSize: 9,
+                    color: isDark ? Colors.white60 : const Color(0xFF64748B),
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'monospace',
+                  ),
                 ),
               ],
             ),
@@ -491,7 +562,9 @@ class SlmDeviceControlsCard extends StatelessWidget {
     required bool isMeasuring,
     required String shortcut,
     required VoidCallback onTap,
+    bool isDark = true,
   }) {
+    final activeColor = isMeasuring ? HbkgColors.amberWarning : (isDark ? HbkgColors.greenLive : const Color(0xFF16A34A));
     return Tooltip(
       message: isMeasuring ? 'Pause [$shortcut]' : 'Start [$shortcut]',
       child: Material(
@@ -503,12 +576,21 @@ class SlmDeviceControlsCard extends StatelessWidget {
             width: 60,
             height: 56,
             decoration: BoxDecoration(
-              color: const Color(0xFF1E242F),
+              color: isDark ? const Color(0xFF1E242F) : Colors.white,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: isMeasuring ? HbkgColors.amberWarning : HbkgColors.greenLive,
+                color: activeColor,
                 width: 2.0,
               ),
+              boxShadow: isDark
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.06),
+                        blurRadius: 3,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -516,13 +598,13 @@ class SlmDeviceControlsCard extends StatelessWidget {
                 Icon(
                   isMeasuring ? Icons.pause : Icons.play_arrow,
                   size: 20,
-                  color: isMeasuring ? HbkgColors.amberWarning : HbkgColors.greenLive,
+                  color: activeColor,
                 ),
                 Text(
                   '[$shortcut]',
                   style: TextStyle(
                     fontSize: 9,
-                    color: isMeasuring ? HbkgColors.amberWarning : HbkgColors.greenLive,
+                    color: activeColor,
                     fontWeight: FontWeight.bold,
                     fontFamily: 'monospace',
                   ),

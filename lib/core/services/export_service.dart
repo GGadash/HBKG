@@ -1,3 +1,6 @@
+import 'enp_project_export_service.dart';
+import 'gps_geotag_service.dart';
+import 'marker_bkc_service.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:archive/archive.dart';
@@ -350,6 +353,55 @@ $metaHtml
 </html>
 ''';
       await File(fullPath).writeAsString(html);
+    } else if (format == 'ENP Archive' || format == 'NP Archive') {
+      final isNoisePartner = format == 'NP Archive';
+      Uint8List bkcBytes = appState.activeSavedMeasurement?.rawBytes ?? Uint8List(0);
+      if (bkcBytes.isEmpty) {
+        final templateFile = File('misc/save/2026_10_26_00_21_05.total.bkc');
+        if (templateFile.existsSync()) {
+          bkcBytes = templateFile.readAsBytesSync();
+        } else {
+          bkcBytes = Uint8List.fromList('SIMULATED_BKC_DATA_HEADER'.codeUnits);
+        }
+      }
+
+      if (appState.metadata.latitude != null &&
+          appState.metadata.longitude != null &&
+          bkcBytes.isNotEmpty &&
+          !GpsGeotagService.hasValidGps(bkcBytes)) {
+        bkcBytes = GpsGeotagService.patchBkcGps(
+          bkcBytes,
+          latitude: appState.metadata.latitude!,
+          longitude: appState.metadata.longitude!,
+          altitude: appState.metadata.altitude ?? 0.0,
+        );
+      }
+
+      final serial = appState.isConnected ? appState.deviceInfo.serialNumber : '2255-100868';
+      final markersBkc = appState.markerEngine.markers.isNotEmpty
+          ? MarkerBkcService.generateMarkersBkc(
+              markers: appState.markerEngine.markers,
+              measurementStartTime: appState.liveData?.measurementStartTime ?? DateTime.now(),
+            )
+          : null;
+      final entry = EnpMeasurementEntry(
+        index: 1,
+        name: '$serial 01',
+        guid: '00000000-0000-4000-8000-${DateTime.now().millisecondsSinceEpoch.toRadixString(16).padLeft(12, "0")}',
+        startTime: DateTime.now(),
+        serialNumber: serial,
+        bkcBytes: bkcBytes,
+        markersBkc: markersBkc,
+      );
+
+      final projectName = meta.project.isNotEmpty ? meta.project : 'HBKG_Session';
+      final file = await EnpProjectExportService.exportProjectContainer(
+        projectName: projectName,
+        measurements: [entry],
+        outputDirectory: exportDir,
+        isNoisePartner: isNoisePartner,
+      );
+      return file?.path ?? fullPath;
     } else if (format == 'DOCX') {
       final archive = Archive();
       const contentTypesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'

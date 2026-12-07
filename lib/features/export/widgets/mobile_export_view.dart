@@ -6,6 +6,7 @@ import '../../../core/session/session_manager.dart';
 import '../../../core/utils/file_naming.dart';
 import '../../../core/utils/storage_service.dart';
 import '../../../theme/hbkg_style.dart';
+import '../../common/slm_gps_status_badge.dart';
 import '../../metadata/metadata_dialog.dart';
 
 /// Touch-optimized mobile export and native sharing screen
@@ -63,6 +64,22 @@ class _MobileExportViewState extends State<MobileExportView> {
       'icon': Icons.archive_outlined,
       'color': Colors.cyanAccent,
       'desc': 'Official binary container format for re-import into SLM Studio.',
+    },
+    {
+      'id': 'ENP Archive',
+      'label': 'Enviro Noise Partner (.enp)',
+      'ext': '.enp',
+      'icon': Icons.map_outlined,
+      'color': Colors.lightGreenAccent,
+      'desc': 'Official 7-Zip project container with GPS map pushpins and companion XMLs.',
+    },
+    {
+      'id': 'NP Archive',
+      'label': 'Noise Partner (.np)',
+      'ext': '.np',
+      'icon': Icons.folder_zip_outlined,
+      'color': Colors.purpleAccent,
+      'desc': 'Standard HBK Noise Partner project container with total.bkc and setup.',
     },
   ];
 
@@ -223,29 +240,36 @@ class _MobileExportViewState extends State<MobileExportView> {
                     ],
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: rowCount > 0
-                        ? HbkgColors.greenLive.withValues(alpha: 0.15)
-                        : (isDemo ? HbkgColors.amberWarning.withValues(alpha: 0.15) : Colors.white10),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: rowCount > 0
-                          ? HbkgColors.greenLive
-                          : (isDemo ? HbkgColors.amberWarning : Colors.white24),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SlmGpsStatusBadge(compact: true),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: rowCount > 0
+                            ? HbkgColors.greenLive.withValues(alpha: 0.15)
+                            : (isDemo ? HbkgColors.amberWarning.withValues(alpha: 0.15) : Colors.white10),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: rowCount > 0
+                              ? HbkgColors.greenLive
+                              : (isDemo ? HbkgColors.amberWarning : Colors.white24),
+                        ),
+                      ),
+                      child: Text(
+                        rowCount > 0 ? '$rowCount ROWS' : (isDemo ? 'DEMO SIM' : '0 ROWS'),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: rowCount > 0
+                              ? HbkgColors.greenLive
+                              : (isDemo ? HbkgColors.amberWarning : Colors.white60),
+                        ),
+                      ),
                     ),
-                  ),
-                  child: Text(
-                    rowCount > 0 ? '$rowCount ROWS' : (isDemo ? 'DEMO SIM' : '0 ROWS'),
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: rowCount > 0
-                          ? HbkgColors.greenLive
-                          : (isDemo ? HbkgColors.amberWarning : Colors.white60),
-                    ),
-                  ),
+                  ],
                 ),
               ],
             ),
@@ -257,6 +281,8 @@ class _MobileExportViewState extends State<MobileExportView> {
               spacing: 6,
               runSpacing: 6,
               children: [
+                if (appState.activeMeasurementDisplayName.isNotEmpty)
+                  _buildMetadataChip(context, '📊', appState.activeMeasurementDisplayName),
                 _buildMetadataChip(context, '🏷️', meta.project),
                 _buildMetadataChip(context, '📍', meta.location),
                 _buildMetadataChip(context, '👤', meta.operator),
@@ -289,6 +315,7 @@ class _MobileExportViewState extends State<MobileExportView> {
     final text = value.isNotEmpty ? value : 'Not Specified';
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
+      constraints: const BoxConstraints(maxWidth: 260),
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
         color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF1F5F9),
@@ -300,9 +327,12 @@ class _MobileExportViewState extends State<MobileExportView> {
         children: [
           Text(emoji, style: const TextStyle(fontSize: 10)),
           const SizedBox(width: 4),
-          Text(
-            text,
-            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+          Flexible(
+            child: Text(
+              text,
+              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ],
       ),

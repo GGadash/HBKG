@@ -45,7 +45,28 @@ android/app/build/
 *.sqlite
 *.sqlite3
 *.db
+*.bkc
+*.enp
+*.np
+*.mp4
 /dist/
 /exports/
 /output/
 /scratch/
+
+# Generated Flutter/IDE artifacts & local field data
+.flutter-plugins-dependencies
+hbkg.iml
+temp_outputs.json
+Meas/
+markers-saved/
+temp_markers/
+temp_markers_real/
+misc/
+
+# Ignore reverse-engineering/inspection scripts & dumps in tool/, keep core scripts
+tool/*
+!tool/generate_branding_assets.dart
+!tool/generate_all_branding_assets.dart
+!tool/verify_live_slm.dart
+!tool/normalize_lf.dart

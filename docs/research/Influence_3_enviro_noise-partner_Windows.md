@@ -2,7 +2,7 @@
 
 > **Document Identifier:** `Influence_3_enviro_noise-partner_Windows.md`  
 > **Source Application:** Enviro Noise Partner PC Desktop Software (BZ-7401 / BZ-7400)  
-> **Local Installation Path:** `C:\Users\Gadash\AppData\Local\Bruel_and_Kjaer_EnviroNoise_Partner\app-2.2.1\`  
+> **Local Installation Path:** `%LOCALAPPDATA%\Bruel_and_Kjaer_EnviroNoise_Partner\app-2.2.1\`  
 > **Primary Executable:** `EnviroNoiseOffice.exe` (Version 2.2.1)  
 > **Developer:** Hottinger Brüel & Kjær A/S (Virum, Denmark)  
 > **Platform / Architecture:** Microsoft Windows Desktop (x64, .NET 8/9 / WPF / WinUI / MvvmCross runtime)  
@@ -58,7 +58,7 @@ While the mobile apps (Noise Partner on Android and Enviro Noise Partner on iOS)
 
 ## 2. Verified Local Application Binary & Assembly Architecture
 
-Direct structural inspection of the installed files on `C:\Users\Gadash\AppData\Local\Bruel_and_Kjaer_EnviroNoise_Partner\app-2.2.1\` reveals the core technology stack used by Brüel & Kjær:
+Direct structural inspection of the installed files on `%LOCALAPPDATA%\Bruel_and_Kjaer_EnviroNoise_Partner\app-2.2.1\` reveals the core technology stack used by Brüel & Kjær:
 
 | Subsystem | Underlying Assemblies / Libraries | Purpose & Engineering Role |
 |---|---|---|

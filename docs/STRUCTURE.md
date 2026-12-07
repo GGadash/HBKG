@@ -8,41 +8,39 @@ This document provides a comprehensive structural directory map of HBKG Sound Le
 
 ```text
 HBKG/
-├── .agent/                    # Agentic workflows and developer guides
-├── android/                   # Android native platform runner (SDK 34+)
-├── build/                     # Local compilation outputs
-├── dist/                      # Packaged release archives
-│   ├── HBKG_Studio_v2.0.0_Windows_x64_Portable/     # Unpacked portable distribution folder
-│   └── HBKG_Studio_v2.0.0_Windows_x64_Portable.zip # Self-contained portable ZIP archive (14.5 MB)
+├── .agent/                    # Agentic workflows and developer rules
+├── .agents/                   # Domain acoustic metrology skills
+├── android/                   # Android native platform runner (API 29+)
+├── audio/                     # Sample acoustic audio files & codec licenses
+├── build/                     # Local compilation outputs (gitignored)
+├── dist/                      # Packaged release archives (gitignored)
+│   ├── HBKG_Studio_v2.0.0_Windows_x64_Portable.zip # Self-contained portable ZIP (~44.2 MB)
+│   └── HBKG_Studio_v2.0.0_Android_Release.apk      # Android release APK (~77.3 MB)
 ├── docs/                      # Architectural, metrological, and operational documentation
 │   ├── history/               # Historical development task logs and decisions
 │   ├── influences/            # Comparative analysis of B&K companion apps
 │   ├── mobile_android/        # Android Mobile architecture, UX specs, and blueprints
-│   │   ├── 01_ANDROID_MOBILE_REQUIREMENTS_AND_ARCHITECTURE.md
-│   │   ├── 02_MOBILE_UX_UI_DESIGN_SPECIFICATION.md
-│   │   ├── 03_SCREEN_BY_SCREEN_MOBILE_BLUEPRINTS.md
-│   │   ├── 04_ANDROID_IMPLEMENTATION_PLAN_AND_ROADMAP.md
-│   │   └── 05_BENCHMARK_ANALYSIS_NOISE_PARTNER_ENVIRO_SLM_WEB.md
 │   ├── progress/              # Session milestone logs
 │   ├── research/              # Reference acoustic specifications
+│   ├── specs/                 # Hardware Web-XI, GPS, Tonal & Display specs
 │   ├── vibe_transfer/         # Comprehensive system blueprints
+│   ├── ACOUSTIC_PARAMETERS_AND_SLM_KNOWLEDGE_BASE.md
 │   ├── ARCHITECTURE.md        # Technical architectural design
 │   ├── DATA_FLOW.md           # Telemetry and state machine diagrams
 │   ├── FREQUENCY_ANALYSIS_SPECIFICATION.md # Acoustic rules and histogram spec
-│   ├── SECURITY.md            # Security posture and safety boundaries
 │   ├── STRUCTURE.md           # This directory structure map
 │   └── WIKI.md                # In-depth operator and developer guide
 ├── lib/                       # Main Flutter / Dart application source code
-├── Meas/                      # Raw SLM measurement test fixtures
-├── misc/                      # Sample ENP/NP/XLSX project datasets and markers
 ├── screenshots/               # High-resolution PNG screenshots of all studio views
-├── test/                      # Comprehensive unit and integration test suites
+├── test/                      # Comprehensive unit and widget test suites
+├── tool/                      # Branding asset generator and hardware verification scripts
 ├── windows/                   # Windows native runner and C++ entry points
 │   └── installer/
 │       └── hbkg_setup.iss     # Inno Setup 6 installer compilation script
 ├── AGENTS.md                  # Permanent agent instructions & engineering rules
 ├── analysis_options.yaml      # Dart static analysis configuration
 ├── build_windows.bat          # Windows compilation helper script
+├── CHANGELOG.md               # Release notes and milestone history
 ├── DISCLAIMER.md              # Legal, acoustic, and metrological disclaimer
 ├── GEMINI.md                  # Permanent guidelines mirror
 ├── LICENSE                    # MIT open-source license

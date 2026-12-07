@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 import '../app_state.dart';
+import '../services/gps_geotag_service.dart';
 import '../../theme/hbkg_style.dart';
 
 /// Centralized file saving and directory service.
@@ -218,7 +220,24 @@ if (\$dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 
       final fullPath = '$targetFolder${Platform.pathSeparator}$fileName';
       final file = File(fullPath);
-      await file.writeAsBytes(bytes, flush: true);
+
+      List<int> outputBytes = bytes;
+      if (appState.autoGeotagDownloadedBkc &&
+          fileName.toLowerCase().endsWith('.total.bkc') &&
+          appState.effectiveGpsLatitude != null &&
+          appState.effectiveGpsLongitude != null) {
+        final u8 = Uint8List.fromList(outputBytes);
+        if (!GpsGeotagService.hasValidGps(u8)) {
+          outputBytes = GpsGeotagService.patchBkcGps(
+            u8,
+            latitude: appState.effectiveGpsLatitude!,
+            longitude: appState.effectiveGpsLongitude!,
+            altitude: appState.effectiveGpsAltitude ?? 0.0,
+          );
+        }
+      }
+
+      await file.writeAsBytes(outputBytes, flush: true);
 
       if (context.mounted) {
         showSaveSuccessNotification(context, fullPath, targetFolder);

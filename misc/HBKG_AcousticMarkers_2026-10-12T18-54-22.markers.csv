@@ -1,6 +1,0 @@
-Category,Label,StartTimestamp,EndTimestamp,DurationSeconds,IsAutoFlagged
-M1,M1: General Event,2026-10-12T18:41:00.083043,2026-10-12T18:53:50.912382,770.83,false
-M2,M2: Specific Source,2026-10-12T18:41:02.042300,2026-10-12T18:54:03.896463,781.85,false
-M1,M1: General Event,2026-10-12T18:53:49.593310,ACTIVE,32.87,false
-M2,M2: Specific Source,2026-10-12T18:54:00.999972,ACTIVE,21.46,false
-EXCLUDE,Exclude: Contaminating Noise,2026-10-12T18:54:08.426557,2026-10-12T18:54:17.496185,9.07,false

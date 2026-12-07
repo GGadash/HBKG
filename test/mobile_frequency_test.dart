@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hbkg/app.dart';
+import 'package:hbkg/core/app_state.dart';
+import 'package:hbkg/core/constants/app_constants.dart';
+import 'package:hbkg/core/models/acoustic_data.dart';
+import 'package:hbkg/core/models/slm_state.dart';
+import 'package:hbkg/core/session/session_manager.dart';
 import 'package:hbkg/features/frequency/frequency_analysis_screen.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -108,13 +114,32 @@ void main() {
       await tester.tap(find.text('Spectrum'));
       await tester.pumpAndSettle();
 
-      // Switch to 'Measuring' mode
+      // 1. Tapping 'Measuring' when no measurement is active shows notification toast and stays in Live
+      await tester.tap(find.text('Measuring'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No active measurement'), findsOneWidget);
+      expect(find.text('LIVE'), findsOneWidget);
+
+      // Dismiss the notification snackbar so it does not obscure hit tests
+      ScaffoldMessenger.of(tester.element(find.byType(MobileFrequencyView))).hideCurrentSnackBar();
+      await tester.pumpAndSettle();
+
+      // 2. Set AppState to running measurement
+      final appState = Provider.of<AppState>(tester.element(find.byType(MobileFrequencyView)), listen: false);
+      appState.setSlmMeasurementState(SlmMeasurementState.measuring);
+      await tester.pumpAndSettle();
+
+      // Now switch to 'Measuring' mode
       await tester.tap(find.text('Measuring'));
       await tester.pumpAndSettle();
       expect(find.text('MEASURING'), findsOneWidget);
 
       // Switch to 'Saved' mode
       await tester.tap(find.text('Saved'));
+      await tester.pumpAndSettle();
+      expect(find.text('Load Saved Measurement'), findsOneWidget);
+      // Dismiss the bottom sheet by tapping the scrim barrier
+      await tester.tapAt(const Offset(20, 20));
       await tester.pumpAndSettle();
       expect(find.text('SAVED'), findsOneWidget);
 
@@ -189,7 +214,7 @@ void main() {
 
       // Sheet should be visible
       expect(find.text('Frequency Analysis Settings'), findsOneWidget);
-      expect(find.text('Extended dB Range (0–140 dB)'), findsOneWidget);
+      expect(find.text('Extended dB Range (-40 to 140 dB)'), findsOneWidget);
       expect(find.text('Histogram Style'), findsOneWidget);
       expect(find.text('Color Palette'), findsOneWidget);
       expect(find.text('Spectrum Range Mode'), findsOneWidget);
@@ -198,6 +223,7 @@ void main() {
       // Close sheet
       final closeButton = find.text('Close');
       expect(closeButton, findsOneWidget);
+      await tester.ensureVisible(closeButton);
       await tester.tap(closeButton);
       await tester.pumpAndSettle();
 
@@ -250,6 +276,115 @@ void main() {
 
       // MobileFrequencyView should NOT be present on Desktop
       expect(find.byType(MobileFrequencyView), findsNothing);
+    });
+
+    testWidgets(
+        'Mobile Frequency View shows dual horizontal info cards in Tone Detection mode and dodges cursor priority',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(412, 892);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final sessionManager = SessionManager();
+      final appState = AppState(sessionManager: sessionManager);
+      appState.demoEngine.stop(); // Stop demo timer so injected test spectrum remains stable
+
+      // Create a spectrum with a distinct tone peak at 1000 Hz (index 19 in normal mode 12.5 Hz - 20 kHz)
+      final spectrum = List<double>.filled(33, 40.0);
+      spectrum[19] = 78.5; // Strong tone at 1000 Hz
+      spectrum[18] = 45.0; // Left neighbor
+      spectrum[20] = 46.0; // Right neighbor
+
+      final acousticData = AcousticData(
+        timestamp: DateTime.now(),
+        laf: 75.0,
+        las: 74.0,
+        lai: 76.0,
+        lcf: 76.0,
+        lzf: 78.5,
+        laeq: 75.0,
+        lceq: 76.0,
+        lzeq: 78.5,
+        lcpeak: 85.0,
+        lzpeak: 88.0,
+        elapsedSeconds: 10,
+        spectrum13OctaveLzf: spectrum,
+        spectrum13OctaveLcf: spectrum,
+        spectrum13OctaveLaf: spectrum,
+      );
+
+      appState.setFrequencyMode(FrequencyMode.normal);
+      appState.setBandSelectionMode(FrequencyBandSelectionMode.toneDetection);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AppState>.value(value: appState),
+            ChangeNotifierProvider<SessionManager>.value(value: sessionManager),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: MobileFrequencyView(
+                customData: acousticData,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Initially (no manual scrub), only the Tone card is shown (Tone: 1k Hz)
+      expect(find.textContaining('Tone: 1k Hz'), findsOneWidget);
+      expect(find.textContaining('Cursor:'), findsNothing);
+
+      // 2. Tap on 250 Hz (low frequency band on the left half of the chart)
+      final band250 = find.text('250');
+      expect(band250, findsWidgets);
+      await tester.tap(band250.first);
+      await tester.pumpAndSettle();
+
+      // Both the Cursor (250 Hz) card AND the Tone (1k Hz) card must be visible simultaneously!
+      expect(find.textContaining('Cursor: 250 Hz'), findsOneWidget);
+      expect(find.textContaining('Tone: 1k Hz'), findsOneWidget);
+
+      // Horizontal ordering: Cursor card on left, Tone card on right
+      final cursorCenter = tester.getCenter(find.textContaining('Cursor: 250 Hz'));
+      final toneCenter = tester.getCenter(find.textContaining('Tone: 1k Hz'));
+      expect(cursorCenter.dx, lessThan(toneCenter.dx),
+          reason: 'Cursor card must be positioned horizontally to the left of the Tone card');
+
+      // Dodging Priority 1 verification:
+      // Since 250 Hz is on the left half (index 13 <= 16.5), the cards are anchored on the RIGHT half
+      expect(toneCenter.dx, greaterThan(240.0),
+          reason: 'Priority 1: cards must dodge manual cursor on left, anchoring on the right half');
+
+      // 3. Now tap on 4k Hz (high frequency band on the right half of the chart)
+      final band4k = find.text('4k');
+      expect(band4k, findsWidgets);
+      await tester.tap(band4k.first);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Cursor: 4k Hz'), findsOneWidget);
+      expect(find.textContaining('Tone: 1k Hz'), findsOneWidget);
+
+      final cursorCenter4k = tester.getCenter(find.textContaining('Cursor: 4k Hz'));
+      final toneCenter4k = tester.getCenter(find.textContaining('Tone: 1k Hz'));
+      expect(cursorCenter4k.dx, lessThan(toneCenter4k.dx));
+
+      // Both 4k Hz (index 25) and 1k Hz (index 19) are on the right half!
+      // Priority 1 + Both if possible: cards must flip to the LEFT half (left = yAxisWidth + 4)
+      expect(cursorCenter4k.dx, lessThan(120.0),
+          reason: 'Priority 1: cards must dodge 4k on the right by flipping to the left half, dodging both bands');
+
+      // 4. Dismiss manual selection via close button
+      final closeIcon = find.byIcon(Icons.close);
+      expect(closeIcon, findsWidgets);
+      await tester.tap(closeIcon.first);
+      await tester.pumpAndSettle();
+
+      // Returns to single Tone card
+      expect(find.textContaining('Cursor:'), findsNothing);
+      expect(find.textContaining('Tone: 1k Hz'), findsOneWidget);
     });
   });
 }

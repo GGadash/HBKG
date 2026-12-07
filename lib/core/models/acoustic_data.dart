@@ -21,10 +21,17 @@ class AcousticData {
   // Distinct measurement vs live short-term metrics
   final double lcpeakMeas; // Cumulative measurement peak (or -32768 if not measuring)
   final double lcpeakCurrent; // Short-term current 1s peak
+  final double lzpeakMeas; // Cumulative measurement flat peak (or -32768 if not measuring)
+  final double lzpeakCurrent; // Short-term current 1s flat peak
   final double laeqMeas; // Cumulative measurement Leq (or -32768 if not measuring)
   final double laeqShort; // Short-term current Leq (or LAF250ms)
   final double lafmax; // Maximum Fast A-weighted sound level recorded
+  final double lcfmax; // Maximum Fast C-weighted sound level recorded
+  final double lzfmax; // Maximum Fast Z-weighted sound level recorded
   final double lafmin; // Minimum Fast A-weighted sound level recorded
+  final double lasmax; // Maximum Slow A-weighted sound level recorded
+  final double lasmin; // Minimum Slow A-weighted sound level recorded
+  final double laimax; // Maximum Impulse A-weighted sound level recorded
 
   // Broadband Statistical Percentile Levels (L10, L50, L90)
   final double laf10;
@@ -73,6 +80,31 @@ class AcousticData {
   final bool isUnderRange;
   final bool isSimulated;
 
+  // Active measurement metadata
+  final int? measurementCounter;
+  final DateTime? measurementStartTime;
+  final String? elapsedTimeString;
+
+  String get activeMeasurementName {
+    if (measurementCounter != null && measurementCounter! > 0) {
+      return '2255-100868 #${measurementCounter.toString().padLeft(2, '0')}';
+    }
+    return '';
+  }
+
+  String get activeFileName {
+    if (measurementStartTime != null) {
+      final y = measurementStartTime!.year.toString().padLeft(4, '0');
+      final m = measurementStartTime!.month.toString().padLeft(2, '0');
+      final d = measurementStartTime!.day.toString().padLeft(2, '0');
+      final h = measurementStartTime!.hour.toString().padLeft(2, '0');
+      final min = measurementStartTime!.minute.toString().padLeft(2, '0');
+      final s = measurementStartTime!.second.toString().padLeft(2, '0');
+      return '${y}_${m}_${d}_${h}_${min}_${s}.total.bkc';
+    }
+    return '';
+  }
+
   AcousticData({
     required this.timestamp,
     required this.elapsedSeconds,
@@ -94,10 +126,17 @@ class AcousticData {
     double? lzi,
     double? lcpeakMeas,
     double? lcpeakCurrent,
+    double? lzpeakMeas,
+    double? lzpeakCurrent,
     double? laeqMeas,
     double? laeqShort,
     double? lafmax,
+    double? lcfmax,
+    double? lzfmax,
     double? lafmin,
+    double? lasmax,
+    double? lasmin,
+    double? laimax,
     double? laf10,
     double? laf50,
     double? laf90,
@@ -128,18 +167,32 @@ class AcousticData {
     this.isOverload = false,
     this.isUnderRange = false,
     this.isSimulated = false,
-  })  : lcf = (lcf != null && lcf > 0) ? lcf : (lceq > 0 ? lceq : 0.0),
-        lzf = (lzf != null && lzf > 0) ? lzf : (lzeq > 0 ? lzeq : (laf > 0 ? laf + 8.0 : 0.0)),
-        lcs = (lcs != null && lcs > 0) ? lcs : (lcf != null && lcf > 0 ? lcf - 0.2 : (las > 0 ? las + 4.0 : 0.0)),
-        lzs = (lzs != null && lzs > 0) ? lzs : (lzf != null && lzf > 0 ? lzf - 0.3 : (las > 0 ? las + 8.0 : 0.0)),
-        lci = (lci != null && lci > 0) ? lci : (lcf != null && lcf > 0 ? lcf + 1.8 : (lai > 0 ? lai + 4.0 : 0.0)),
-        lzi = (lzi != null && lzi > 0) ? lzi : (lzf != null && lzf > 0 ? lzf + 1.8 : (lai > 0 ? lai + 8.0 : 0.0)),
+    this.measurementCounter,
+    this.measurementStartTime,
+    this.elapsedTimeString,
+  })  : lcf = (lcf != null) ? ((lcf > 0 && lcf != -32768.0) ? lcf : -32768.0) : (isSimulated && lceq > 0 ? lceq : -32768.0),
+        lzf = (lzf != null) ? ((lzf > 0 && lzf != -32768.0) ? lzf : -32768.0) : (isSimulated && lzeq > 0 ? lzeq : -32768.0),
+        lcs = (lcs != null) ? ((lcs > 0 && lcs != -32768.0) ? lcs : -32768.0) : (isSimulated && las > 0 ? las + 4.0 : -32768.0),
+        lzs = (lzs != null) ? ((lzs > 0 && lzs != -32768.0) ? lzs : -32768.0) : (isSimulated && las > 0 ? las + 8.0 : -32768.0),
+        lci = (lci != null) ? ((lci > 0 && lci != -32768.0) ? lci : -32768.0) : (isSimulated && lai > 0 ? lai + 4.0 : -32768.0),
+        lzi = (lzi != null) ? ((lzi > 0 && lzi != -32768.0) ? lzi : -32768.0) : (isSimulated && lai > 0 ? lai + 8.0 : -32768.0),
         lcpeakMeas = lcpeakMeas ?? (lcpeak > 0 && lcpeak != -32768.0 ? lcpeak : -32768.0),
-        lcpeakCurrent = lcpeakCurrent ?? (lcpeak > 0 ? lcpeak : 0.0),
+        lcpeakCurrent = (lcpeakCurrent != null && lcpeakCurrent > 0 && lcpeakCurrent != -32768.0)
+            ? lcpeakCurrent
+            : ((lcpeak > 0 && lcpeak != -32768.0) ? lcpeak : (isSimulated ? 0.0 : -32768.0)),
+        lzpeakMeas = lzpeakMeas ?? (lzpeak > 0 && lzpeak != -32768.0 ? lzpeak : -32768.0),
+        lzpeakCurrent = (lzpeakCurrent != null && lzpeakCurrent > 0 && lzpeakCurrent != -32768.0)
+            ? lzpeakCurrent
+            : ((lzpeak > 0 && lzpeak != -32768.0) ? lzpeak : (isSimulated ? 0.0 : -32768.0)),
         laeqMeas = laeqMeas ?? laeq,
         laeqShort = laeqShort ?? (lafeq > 0 ? lafeq : (laf > 0 ? laf : laeq)),
-        lafmax = (lafmax != null && lafmax > 0) ? lafmax : (laf > 0 ? laf : -32768.0),
-        lafmin = (lafmin != null && lafmin > 0) ? lafmin : (laf > 0 ? laf : -32768.0),
+        lafmax = (lafmax != null && lafmax > 0 && lafmax != -32768.0) ? lafmax : -32768.0,
+        lcfmax = (lcfmax != null && lcfmax > 0 && lcfmax != -32768.0) ? lcfmax : -32768.0,
+        lzfmax = (lzfmax != null && lzfmax > 0 && lzfmax != -32768.0) ? lzfmax : -32768.0,
+        lafmin = (lafmin != null && lafmin > 0 && lafmin != -32768.0) ? lafmin : -32768.0,
+        lasmax = (lasmax != null && lasmax > 0 && lasmax != -32768.0) ? lasmax : -32768.0,
+        lasmin = (lasmin != null && lasmin > 0 && lasmin != -32768.0) ? lasmin : -32768.0,
+        laimax = (laimax != null && laimax > 0 && laimax != -32768.0) ? laimax : -32768.0,
         laf10 = (laf10 != null && laf10 > 0 && laf10 != -32768.0) ? laf10 : -32768.0,
         laf50 = (laf50 != null && laf50 > 0 && laf50 != -32768.0) ? laf50 : -32768.0,
         laf90 = (laf90 != null && laf90 > 0 && laf90 != -32768.0) ? laf90 : -32768.0,
@@ -163,9 +216,21 @@ class AcousticData {
         spectrum13OctaveL90 = spectrum13OctaveL90 ?? const [];
 
   bool get hasLcpeakMeas => lcpeakMeas > 0 && lcpeakMeas != -32768.0;
+  bool get hasLzpeakMeas => lzpeakMeas > 0 && lzpeakMeas != -32768.0;
   bool get hasLaeqMeas => laeqMeas > 0 && laeqMeas != -32768.0;
   bool get hasLafmax => lafmax > 0 && lafmax != -32768.0;
+  bool get hasLcfmax => lcfmax > 0 && lcfmax != -32768.0;
+  bool get hasLzfmax => lzfmax > 0 && lzfmax != -32768.0;
   bool get hasLafmin => lafmin > 0 && lafmin != -32768.0;
+  bool get hasLasmax => lasmax > 0 && lasmax != -32768.0;
+  bool get hasLasmin => lasmin > 0 && lasmin != -32768.0;
+  bool get hasLaimax => laimax > 0 && laimax != -32768.0;
+  bool get hasLas => las > 0 && las != -32768.0;
+  bool get hasLai => lai > 0 && lai != -32768.0;
+  bool get hasLcs => lcs > 0 && lcs != -32768.0;
+  bool get hasLzs => lzs > 0 && lzs != -32768.0;
+  bool get hasLci => lci > 0 && lci != -32768.0;
+  bool get hasLzi => lzi > 0 && lzi != -32768.0;
   bool get hasLaf10 => laf10 > 0 && laf10 != -32768.0;
   bool get hasLaf50 => laf50 > 0 && laf50 != -32768.0;
   bool get hasLaf90 => laf90 > 0 && laf90 != -32768.0;
@@ -184,11 +249,20 @@ class AcousticData {
     lzf: 0.0,
     lcpeak: 0.0,
     lzpeak: 0.0,
+    lcpeakMeas: -32768.0,
+    lcpeakCurrent: 0.0,
+    lzpeakMeas: -32768.0,
+    lzpeakCurrent: 0.0,
     laeq: 0.0,
     lafeq: 0.0,
     laieq: 0.0,
     lafmax: 0.0,
+    lcfmax: 0.0,
+    lzfmax: 0.0,
     lafmin: 0.0,
+    lasmax: -32768.0,
+    lasmin: -32768.0,
+    laimax: -32768.0,
     laf10: -32768.0,
     laf50: -32768.0,
     laf90: -32768.0,
@@ -240,13 +314,20 @@ class AcousticData {
       'lzpeak': lzpeak,
       'lcpeakMeas': lcpeakMeas,
       'lcpeakCurrent': lcpeakCurrent,
+      'lzpeakMeas': lzpeakMeas,
+      'lzpeakCurrent': lzpeakCurrent,
       'laeq': laeq,
       'lafeq': lafeq,
       'laieq': laieq,
       'laeqMeas': laeqMeas,
       'laeqShort': laeqShort,
       'lafmax': lafmax,
+      'lcfmax': lcfmax,
+      'lzfmax': lzfmax,
       'lafmin': lafmin,
+      'lasmax': lasmax,
+      'lasmin': lasmin,
+      'laimax': laimax,
       'laf10': laf10,
       'laf50': laf50,
       'laf90': laf90,
@@ -297,13 +378,20 @@ class AcousticData {
       lzpeak: (map['lzpeak'] as num).toDouble(),
       lcpeakMeas: (map['lcpeakMeas'] as num?)?.toDouble(),
       lcpeakCurrent: (map['lcpeakCurrent'] as num?)?.toDouble(),
+      lzpeakMeas: (map['lzpeakMeas'] as num?)?.toDouble(),
+      lzpeakCurrent: (map['lzpeakCurrent'] as num?)?.toDouble(),
       laeq: (map['laeq'] as num).toDouble(),
       lafeq: (map['lafeq'] as num?)?.toDouble() ?? (map['laeq'] as num).toDouble(),
       laieq: (map['laieq'] as num?)?.toDouble() ?? (map['laeq'] as num).toDouble() + 1.8,
       laeqMeas: (map['laeqMeas'] as num?)?.toDouble(),
       laeqShort: (map['laeqShort'] as num?)?.toDouble(),
       lafmax: (map['lafmax'] as num?)?.toDouble(),
+      lcfmax: (map['lcfmax'] as num?)?.toDouble(),
+      lzfmax: (map['lzfmax'] as num?)?.toDouble(),
       lafmin: (map['lafmin'] as num?)?.toDouble(),
+      lasmax: (map['lasmax'] as num?)?.toDouble(),
+      lasmin: (map['lasmin'] as num?)?.toDouble(),
+      laimax: (map['laimax'] as num?)?.toDouble(),
       laf10: (map['laf10'] as num?)?.toDouble(),
       laf50: (map['laf50'] as num?)?.toDouble(),
       laf90: (map['laf90'] as num?)?.toDouble(),

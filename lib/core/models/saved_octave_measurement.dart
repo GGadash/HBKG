@@ -34,6 +34,9 @@ class SavedOctaveMeasurement {
   final bool isCWeightingSynthesized;
   final bool isAWeightingSynthesized;
   final Uint8List? rawBytes;
+  final double? latitude;
+  final double? longitude;
+  final double? altitude;
 
   SavedOctaveMeasurement({
     required this.fileName,
@@ -64,7 +67,22 @@ class SavedOctaveMeasurement {
     this.isAWeightingSynthesized = false,
     this.isFromLiveInstrument = false,
     this.rawBytes,
+    this.latitude,
+    this.longitude,
+    this.altitude,
   });
+
+  /// Indicates whether the measurement contains valid embedded GPS coordinates
+  bool get hasGps => latitude != null && longitude != null;
+
+  /// Formatted GPS coordinate string (e.g., "7.0297° N, 79.9000° E")
+  String get gpsFormatted {
+    if (!hasGps) return '---';
+    final latDir = latitude! >= 0 ? 'N' : 'S';
+    final lonDir = longitude! >= 0 ? 'E' : 'W';
+    final altText = altitude != null ? ' (${altitude!.toStringAsFixed(1)}m)' : '';
+    return '${latitude!.abs().toStringAsFixed(4)}° $latDir, ${longitude!.abs().toStringAsFixed(4)}° $lonDir$altText';
+  }
 
   /// Indicates whether cumulative LCeq is genuinely available from measurement (not disabled)
   bool get hasLceq => lceq > 0;
@@ -98,7 +116,7 @@ class SavedOctaveMeasurement {
     DateTime? timestamp,
   }) {
     final freqs = AcousticData.extendedFrequencies;
-    final time = timestamp ?? DateTime.now();
+    final time = timestamp ?? data.timestamp;
 
     // Ensure 36 values for each spectrum
     List<double> eq = List.generate(freqs.length, (i) {

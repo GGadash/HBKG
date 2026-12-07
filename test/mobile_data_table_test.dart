@@ -355,7 +355,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 8));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 9));
       await tester.pumpAndSettle();
 
       // MobileDataTableView should be active in phone landscape

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
@@ -56,7 +57,6 @@ class VideoEncodingService {
       candidatePaths.add(p.join(programFiles, 'ffmpeg', 'bin', 'ffmpeg.exe'));
       candidatePaths.add('C:\\ffmpeg\\bin\\ffmpeg.exe');
       candidatePaths.add('C:\\tools\\ffmpeg\\bin\\ffmpeg.exe');
-      candidatePaths.add('C:\\Users\\Gadash\\dBMacros\\ffmpeg.exe');
     }
 
     // Check candidate paths
@@ -108,6 +108,79 @@ class VideoEncodingService {
   /// Returns true if an active FFmpeg binary is available
   static Future<bool> isFfmpegAvailable() async {
     return (await findFfmpegPath()) != null;
+  }
+
+  /// Directly synthesizes a pristine H.264/AAC 720p MP4 video with FFmpeg via lavfi,
+  /// avoiding slow per-frame image creation loops in Dart.
+  static Future<VideoEncodingResult> synthesizeVideoDirect({
+    required String outputFilePath,
+    required double durationSeconds,
+    double crfQuality = 25.0,
+  }) async {
+    final ffmpegPath = await findFfmpegPath();
+    if (ffmpegPath == null) {
+      return const VideoEncodingResult(
+        success: false,
+        errorMessage: 'FFmpeg binary was not found on this system.',
+      );
+    }
+
+    final outDir = Directory(p.dirname(outputFilePath));
+    if (!await outDir.exists()) {
+      await outDir.create(recursive: true);
+    }
+
+    final destinationFile = File(outputFilePath);
+    if (await destinationFile.exists()) {
+      try {
+        await destinationFile.delete();
+      } catch (_) {}
+    }
+
+    final dur = max(1.0, durationSeconds);
+    final crf = crfQuality.round().clamp(10, 45);
+
+    final args = <String>[
+      '-y',
+      '-f', 'lavfi',
+      '-i', 'color=c=0x0f172a:s=1280x720:d=${dur.toStringAsFixed(2)}',
+      '-f', 'lavfi',
+      '-i', 'anullsrc=r=44100:cl=stereo',
+      '-t', dur.toStringAsFixed(2),
+      '-c:v', 'libx264',
+      '-preset', 'ultrafast',
+      '-crf', '$crf',
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-b:a', '128k',
+      '-movflags', '+faststart',
+      outputFilePath,
+    ];
+
+    try {
+      final res = await Process.run(ffmpegPath, args);
+      if (res.exitCode == 0 && await destinationFile.exists()) {
+        final size = await destinationFile.length();
+        return VideoEncodingResult(
+          success: true,
+          outputFilePath: outputFilePath,
+          fileSizeBytes: size,
+          frameCount: (dur * 30).round(),
+          exitCode: 0,
+        );
+      } else {
+        return VideoEncodingResult(
+          success: false,
+          errorMessage: 'FFmpeg direct synthesis failed (exit ${res.exitCode}): ${res.stderr}',
+          exitCode: res.exitCode,
+        );
+      }
+    } catch (e) {
+      return VideoEncodingResult(
+        success: false,
+        errorMessage: 'FFmpeg execution error: $e',
+      );
+    }
   }
 
   /// Encodes a sequence of sequentially numbered PNG images (`frame_%05d.png`) into a video file.

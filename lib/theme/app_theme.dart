@@ -96,7 +96,7 @@ class AppThemeProvider extends ChangeNotifier {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      scaffoldBackgroundColor: const Color(0xFFF4F6F8),
+      scaffoldBackgroundColor: HbkgColors.lightBackground,
       colorScheme: ColorScheme.fromSeed(
         seedColor: accent,
         brightness: Brightness.light,

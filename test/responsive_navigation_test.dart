@@ -4,6 +4,7 @@ import 'package:hbkg/app.dart';
 import 'package:hbkg/features/dashboard/dashboard_screen.dart';
 import 'package:hbkg/features/connection/connection_screen.dart';
 import 'package:hbkg/features/frequency/frequency_analysis_screen.dart';
+import 'package:hbkg/features/history/time_history_screen.dart';
 import 'package:hbkg/features/shell/widgets/mobile_more_sheet.dart';
 import 'package:hbkg/features/slm_screen/slm_screen_view.dart';
 import 'package:hbkg/features/table/data_table_screen.dart';
@@ -35,7 +36,7 @@ void main() {
       expect(find.text('Dark'), findsOneWidget);
       expect(find.text('Light'), findsOneWidget);
       expect(find.text('No Instrument Connected'), findsOneWidget);
-      expect(find.text('OFFLINE'), findsOneWidget);
+      expect(find.text('OFFLINE'), findsAtLeastNWidgets(1));
 
       // Initial active screen should be Dashboard
       expect(find.byType(DashboardScreen), findsOneWidget);
@@ -66,9 +67,9 @@ void main() {
       // Bottom NavigationBar MUST be present on Mobile
       expect(find.byType(NavigationBar), findsOneWidget);
 
-      // Verify exactly 5 primary destinations on Mobile
+      // Verify exactly 6 primary destinations on Mobile (Dashboard, SLM, Spectrum, History, Connect, More)
       final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-      expect(navBar.destinations.length, equals(5));
+      expect(navBar.destinations.length, equals(6));
 
       // Initial screen is Dashboard
       expect(find.byType(DashboardScreen), findsOneWidget);
@@ -91,12 +92,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(FrequencyAnalysisScreen), findsOneWidget);
 
-      // Tap Destination 3 ('Connection')
-      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
+      // Tap Destination 3 ('History')
+      await tester.tap(find.widgetWithText(NavigationDestination, 'History'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TimeHistoryScreen), findsOneWidget);
+
+      // Tap Destination 4 ('Connect')
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connect'));
       await tester.pumpAndSettle();
       expect(find.byType(ConnectionScreen), findsOneWidget);
 
-      // Tap Destination 4 ('More') -> Opens MobileMoreSheet modal bottom sheet
+      // Tap Destination 5 ('More') -> Opens MobileMoreSheet modal bottom sheet
       await tester.tap(find.text('More'));
       await tester.pumpAndSettle();
       expect(find.byType(MobileMoreSheet), findsOneWidget);

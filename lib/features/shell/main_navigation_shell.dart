@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 import '../../core/app_state.dart';
 import '../../core/constants/app_constants.dart';
 import '../../theme/app_theme.dart';
-import '../../theme/hbkg_style.dart';
 import '../about/about_dialog.dart';
 import '../charts/charts_screen.dart';
 import '../common/artistic_badges.dart';
@@ -15,6 +14,7 @@ import '../demo/demo_studio_screen.dart';
 import '../export/export_screen.dart';
 import '../files/device_files_screen.dart';
 import '../frequency/frequency_analysis_screen.dart';
+import '../history/time_history_screen.dart';
 import '../metadata/metadata_editor_screen.dart';
 import '../settings/settings_screen.dart';
 import '../slm_screen/slm_screen_view.dart';
@@ -77,23 +77,25 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       plotModeNotifier: widget.plotModeNotifier,
       extendRangeNotifier: widget.extendRangeNotifier,
     ),                                // 2. Frequency Analysis (1/3 Octave)
-    const ConnectionScreen(),         // 3. Connection & Hardware Setup
+    const TimeHistoryScreen(),        // 3. Time History / Log
+    const ConnectionScreen(),         // 4. Connection & Hardware Setup
     DeviceFilesScreen(
-      onNavigateToDemo: () => setState(() => _selectedIndex = 9),
+      onNavigateToDemo: () => setState(() => _selectedIndex = 10),
       onNavigateToFrequency: () => setState(() => _selectedIndex = 2),
-    ),                                // 4. Device Files
-    const ExportScreen(),             // 5. Export Center
-    const MetadataEditorScreen(),     // 6. Metadata Editor (Hardware Slots & Templates)
-    const ChartsScreen(),             // 7. Charts & Trends
-    const DataTableScreen(),          // 8. Data Table
-    const DemoStudioScreen(),         // 9. Demo Studio (Simulated Environment)
-    const SettingsScreen(),           // 10. Settings Editor
+    ),                                // 5. Device Files
+    const ExportScreen(),             // 6. Export Center
+    const MetadataEditorScreen(),     // 7. Metadata Editor (Hardware Slots & Templates)
+    const ChartsScreen(),             // 8. Charts & Trends
+    const DataTableScreen(),          // 9. Data Table
+    const DemoStudioScreen(),         // 10. Demo Studio (Simulated Environment)
+    const SettingsScreen(),           // 11. Settings Editor
   ];
 
   final List<String> _titles = const [
     'Dashboard',
     'SLM Screen (Live View & Hardware Remote)',
     'Frequency Analysis (1/3-Octave)',
+    'Time History / Log',
     'Connection & Hardware Setup',
     'Device Files',
     'Export Center',
@@ -120,7 +122,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
           appBar: AppBar(
             toolbarHeight: 56,
             titleSpacing: isMobile ? 8 : 12,
-            leading: (isMobile && _selectedIndex > 2)
+            leading: (isMobile && _selectedIndex > 4)
                 ? IconButton(
                     icon: const Icon(Icons.arrow_back),
                     tooltip: 'Back to Dashboard',
@@ -139,11 +141,11 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                     const SizedBox(width: 6),
                     const ArtisticBrandBadge(isLegacyVariant: true, fontSize: 12.5),
                     const SizedBox(width: 10),
-                  ] else if (_selectedIndex <= 2) ...[
+                  ] else if (_selectedIndex <= 4) ...[
                     const ArtisticBrandBadge(isLegacyVariant: false, fontSize: 13.5),
                     const SizedBox(width: 6),
                   ],
-                  if (!isCompact || (isMobile && _selectedIndex > 2))
+                  if (!isCompact || (isMobile && _selectedIndex > 4))
                     Text(
                       _titles[_selectedIndex],
                       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
@@ -197,20 +199,20 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                               size: 15,
                               color: appState.isConnected
                                   ? primaryColor
-                                  : (appState.isDemo ? HbkgColors.amberWarning : textSecondary),
+                                  : (appState.isDemo ? const Color(0xFFEA580C) : textSecondary),
                             ),
                             const SizedBox(width: 6),
                             Text(
                               appState.isConnected
                                   ? '${appState.deviceInfo.model} (${appState.deviceInfo.serialNumber})'
                                   : (appState.isDemo
-                                      ? 'Demo Data'
+                                      ? 'DEMO VIRTUAL SIMULATOR (SIMULATED DATA)'
                                       : 'No Instrument Connected'),
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
                                 color: (appState.isConnected || appState.isDemo)
-                                    ? textPrimary
+                                    ? (appState.isDemo ? const Color(0xFFEA580C) : textPrimary)
                                     : textSecondary,
                               ),
                             ),
@@ -239,12 +241,12 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                           color: appState.isConnected
                               ? primaryColor.withValues(alpha: 0.15)
                               : (appState.isDemo
-                                  ? HbkgColors.amberWarning.withValues(alpha: 0.15)
+                                  ? const Color(0xFFEA580C).withValues(alpha: 0.20)
                                   : inactiveBg),
                           border: Border.all(
                             color: appState.isConnected
                                 ? primaryColor
-                                : (appState.isDemo ? HbkgColors.amberWarning : inactiveBorder),
+                                : (appState.isDemo ? const Color(0xFFEA580C) : inactiveBorder),
                           ),
                           borderRadius: BorderRadius.circular(6),
                         ),
@@ -255,19 +257,19 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                               radius: 3.5,
                               backgroundColor: appState.isConnected
                                   ? primaryColor
-                                  : (appState.isDemo ? HbkgColors.amberWarning : inactiveText),
+                                  : (appState.isDemo ? const Color(0xFFEA580C) : inactiveText),
                             ),
                             const SizedBox(width: 5),
                             Text(
                               appState.isConnected
                                   ? 'ONLINE'
-                                  : (appState.isDemo ? 'DEMO' : 'OFFLINE'),
+                                  : (appState.isDemo ? 'DEMO ACTIVE' : 'OFFLINE'),
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.bold,
                                 color: appState.isConnected
                                     ? primaryColor
-                                    : (appState.isDemo ? HbkgColors.amberWarning : inactiveText),
+                                    : (appState.isDemo ? const Color(0xFFEA580C) : inactiveText),
                               ),
                             ),
                           ],
@@ -298,9 +300,105 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
               ),
             ],
           ),
-          body: isDesktop
-              ? Row(
-                  children: [
+          body: Column(
+            children: [
+              Consumer<AppState>(
+                builder: (context, appState, _) {
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (appState.isPreviewOnly)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                          color: Colors.amber.shade900,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(Icons.warning_amber_rounded, size: 16, color: Colors.white),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  'PREVIEW MODE (Agreement Declined) — Hardware control disabled.',
+                                  style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              InkWell(
+                                onTap: () => showDisclaimerDialog(context, isFirstRun: false),
+                                borderRadius: BorderRadius.circular(4),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black26,
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(color: Colors.white70, width: 0.8),
+                                  ),
+                                  child: const Text(
+                                    'Review & Accept Agreement',
+                                    style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (appState.isDemo && isDesktop)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [Color(0xFFC2410C), Color(0xFFEA580C)], // High-visibility safety orange warning
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(Icons.science_outlined, size: 15, color: Colors.white),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  'DEMO SIMULATION ACTIVE — SYNTHETIC ACOUSTIC DATA (NOT REAL MEASUREMENTS FROM PHYSICAL SLM)',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 0.3,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              InkWell(
+                                onTap: () => appState.deactivateDemoMode(),
+                                borderRadius: BorderRadius.circular(4),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black26,
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(color: Colors.white70, width: 0.8),
+                                  ),
+                                  child: const Text(
+                                    'Stop Demo',
+                                    style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              Expanded(
+                child: isDesktop
+                    ? Row(
+                        children: [
                     // Navigation Rail on wide screens (scrollable to prevent overflow on small vertical viewports)
                     LayoutBuilder(
                       builder: (context, constraints) {
@@ -327,6 +425,11 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                                     icon: Icon(Icons.equalizer_outlined),
                                     selectedIcon: Icon(Icons.equalizer),
                                     label: Text('Frequency'),
+                                  ),
+                                  NavigationRailDestination(
+                                    icon: Icon(Icons.history_toggle_off_outlined),
+                                    selectedIcon: Icon(Icons.history_toggle_off),
+                                    label: Text('History'),
                                   ),
                                   NavigationRailDestination(
                                     icon: Icon(Icons.link_outlined),
@@ -380,12 +483,16 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                   ],
                 )
               : _screens[_selectedIndex],
+              ),
+            ],
+          ),
           bottomNavigationBar: isDesktop
               ? null
               : NavigationBar(
-                  selectedIndex: _selectedIndex <= 3 ? _selectedIndex : 4,
+                  selectedIndex: _selectedIndex <= 4 ? _selectedIndex : 5,
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
                   onDestinationSelected: (index) {
-                    if (index < 4) {
+                    if (index < 5) {
                       setState(() => _selectedIndex = index);
                     } else {
                       showMobileMoreSheet(
@@ -414,9 +521,14 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                       label: 'Spectrum',
                     ),
                     NavigationDestination(
+                      icon: Icon(Icons.history_toggle_off_outlined),
+                      selectedIcon: Icon(Icons.history_toggle_off),
+                      label: 'History',
+                    ),
+                    NavigationDestination(
                       icon: Icon(Icons.link_outlined),
                       selectedIcon: Icon(Icons.link),
-                      label: 'Connection',
+                      label: 'Connect',
                     ),
                     NavigationDestination(
                       icon: Icon(Icons.grid_view_outlined),
@@ -550,10 +662,10 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
   Widget _buildMobileStatusIndicator(AppState appState, Color primaryColor) {
     final statusColor = appState.isConnected
         ? primaryColor
-        : (appState.isDemo ? HbkgColors.amberWarning : const Color(0xFF94A3B8));
+        : (appState.isDemo ? const Color(0xFFEA580C) : const Color(0xFF94A3B8));
     final statusText = appState.isConnected
         ? 'LIVE'
-        : (appState.isDemo ? 'DEMO' : 'OFFLINE');
+        : (appState.isDemo ? 'DEMO ACTIVE' : 'OFFLINE');
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),

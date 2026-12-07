@@ -17,10 +17,15 @@ import '../../core/utils/storage_service.dart';
 import '../../core/utils/file_naming.dart';
 import '../../theme/hbkg_style.dart';
 import '../common/adjustable_split_view.dart';
+import '../common/acoustic_annotations_toolbar.dart';
 import '../common/acoustic_markers_card.dart';
-import '../common/slm_gps_push_card.dart';
+import '../common/slm_gps_status_badge.dart';
+import '../about/slm_about_data_dialog.dart';
+import '../dashboard/widgets/slm_hardware_gps_card.dart';
 import 'widgets/slm_device_controls_card.dart';
 import 'widgets/mobile_slm_console_view.dart';
+import 'widgets/slm_display_control_dialog.dart';
+import '../../core/services/slm_display_control_service.dart';
 import 'media_recording_dialog.dart';
 
 /// Display upscaling and interpolation algorithms
@@ -44,6 +49,14 @@ class SlmScreenView extends StatefulWidget {
 
 class _SlmScreenViewState extends State<SlmScreenView> {
   final FocusNode _focusNode = FocusNode();
+  bool _isScreenInverted = false;
+
+  static const List<double> _invertMatrix = <double>[
+    -1.0,  0.0,  0.0, 0.0, 255.0,
+     0.0, -1.0,  0.0, 0.0, 255.0,
+     0.0,  0.0, -1.0, 0.0, 255.0,
+     0.0,  0.0,  0.0, 1.0,   0.0,
+  ];
 
   // Screen resolution scale (Native SLM screen: 240px wide x 320px tall)
   // Sizes: 25%, 50%, 75%, 100%, 150%, 200% (default), 250%, 300%, 350%, 400%
@@ -284,15 +297,20 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                       initialRatio: 0.58,
                       minRatio: 0.35,
                       maxRatio: 0.80,
-                      firstChild: _buildDisplayContainer(context, appState),
+                      firstChild: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildDisplayContainer(context, appState),
+                          const SizedBox(height: 12),
+                          const SlmHardwareGpsCard(isCompact: false),
+                        ],
+                      ),
                       secondChild: const Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           SlmDeviceControlsCard(compact: false),
                           SizedBox(height: 12),
                           AcousticMarkersCard(compact: true),
-                          SizedBox(height: 12),
-                          SlmGpsPushCard(compact: true),
                         ],
                       ),
                     ),
@@ -363,193 +381,236 @@ class _SlmScreenViewState extends State<SlmScreenView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Bezel Header with Zoom Controls
+          // Bezel Header: Unified Single-Row Toolbar Above SLM Display
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 8,
             runSpacing: 6,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    appState.isConnected
-                        ? '${appState.deviceInfo.model} (${appState.deviceInfo.serialNumber})'
-                        : (appState.isDemo ? 'Demo Data' : AppConstants.defaultInstrumentLabel),
-                    style: TextStyle(
-                      color: textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.2,
+              // Left: Instrument Info Badge
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      appState.isConnected ? Icons.sensors : (appState.isDemo ? Icons.science_outlined : Icons.sensors_off),
+                      size: 14,
+                      color: appState.isConnected ? HbkgColors.greenLive : (appState.isDemo ? const Color(0xFFEA580C) : Colors.grey),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 6),
+                    Text(
+                      appState.isConnected
+                          ? '${appState.deviceInfo.model} (${appState.deviceInfo.serialNumber})'
+                          : (appState.isDemo ? 'DEMO SIMULATOR (VIRTUAL TWIN)' : AppConstants.defaultInstrumentLabel),
+                      style: TextStyle(
+                        color: appState.isDemo ? const Color(0xFFEA580C) : textPrimary,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ],
+                ),
               ),
 
-              // Zoom Controls: Big + / - buttons, size pill, and small Resample Method button
+              if (appState.activeMeasurementDisplayName.isNotEmpty)
+                Container(
+                  constraints: const BoxConstraints(maxWidth: 450),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: HbkgColors.blueSecondary.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: HbkgColors.blueSecondary.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.analytics_outlined, size: 12, color: HbkgColors.blueSecondary),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          appState.activeMeasurementDisplayName,
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (appState.activeMeasurementFileName.isNotEmpty &&
+                          !appState.activeMeasurementFileName.startsWith('---')) ...[
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            '(${appState.activeMeasurementFileName})',
+                            style: TextStyle(fontSize: 10, color: isDark ? Colors.white70 : const Color(0xFF64748B)),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+
+              // Right: Zoom & Control Toolbar Group
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 4,
-                runSpacing: 4,
+                spacing: 6,
+                runSpacing: 6,
                 children: [
-                  // Minus button (High-contrast tactical button)
-                  Tooltip(
-                    message: _zoomIndex > 0
-                        ? 'Zoom Out to ${(_zoomLevels[_zoomIndex - 1] * 100).round()}%'
-                        : 'Minimum Zoom (25%)',
-                    child: InkWell(
-                      onTap: _zoomIndex > 0 ? _zoomOut : null,
+                  // Unified Zoom Control Pill: [ − | 200% ▾ | + ]
+                  Container(
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF1E242F) : Colors.white,
                       borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        width: 32,
-                        height: 30,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF1E242F) : Colors.white,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: _zoomIndex > 0
-                                ? (isDark ? Colors.white70 : const Color(0xFF475569))
-                                : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
-                            width: 1.5,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.05),
-                              blurRadius: 2,
-                              offset: const Offset(0, 1),
-                            ),
-                          ],
-                        ),
-                        child: Center(
-                          child: Text(
-                            '-',
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                              height: 1.0,
-                              color: _zoomIndex > 0
-                                  ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                  : (isDark ? Colors.white38 : const Color(0xFF94A3B8)),
-                            ),
-                          ),
-                        ),
+                      border: Border.all(
+                        color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
+                        width: 1.0,
                       ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
+                          blurRadius: 2,
+                          offset: const Offset(0, 1),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 4),
-
-                  // Preset Dropdown Pill
-                  PopupMenuButton<double>(
-                    tooltip: 'Select Display Size (Default: 200%)',
-                    color: isDark ? const Color(0xFF24272D) : Colors.white,
-                    initialValue: _displayScale,
-                    onSelected: _setZoom,
-                    child: Container(
-                      height: 30,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: isDark ? Colors.black54 : Colors.white,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: _zoomIndex == 5 ? Colors.teal : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
-                          width: 1.2,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '${(_displayScale * 100).round()}%',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.bold,
-                              color: isDark ? Colors.white : const Color(0xFF0F172A),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(Icons.arrow_drop_down, size: 16, color: isDark ? Colors.white70 : const Color(0xFF475569)),
-                        ],
-                      ),
-                    ),
-                    itemBuilder: (context) => _zoomLevels.map((scale) {
-                      final pct = (scale * 100).round();
-                      final w = (240 * scale).round();
-                      final h = (320 * scale).round();
-                      final isDefault = (scale == 2.0);
-                      final isCurrent = (scale == _displayScale);
-                      return PopupMenuItem<double>(
-                        value: scale,
-                        height: 32,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              '$pct%  ($w\u00D7$h px)${isDefault ? ' [Default]' : ''}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
-                                color: isCurrent ? Colors.teal : (isDark ? (isDefault ? Colors.white : Colors.white70) : (isDefault ? Colors.black : const Color(0xFF334155))),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Minus button
+                        Tooltip(
+                          message: _zoomIndex > 0
+                              ? 'Zoom Out to ${(_zoomLevels[_zoomIndex - 1] * 100).round()}%'
+                              : 'Minimum Zoom (25%)',
+                          child: InkWell(
+                            onTap: _zoomIndex > 0 ? _zoomOut : null,
+                            borderRadius: const BorderRadius.horizontal(left: Radius.circular(5)),
+                            child: Container(
+                              width: 26,
+                              alignment: Alignment.center,
+                              child: Text(
+                                '−',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  height: 1.0,
+                                  color: _zoomIndex > 0
+                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                      : (isDark ? Colors.white24 : const Color(0xFF94A3B8)),
+                                ),
                               ),
                             ),
-                            if (isCurrent)
-                              const Icon(Icons.check, size: 14, color: Colors.teal),
-                          ],
+                          ),
                         ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(width: 4),
+                        VerticalDivider(
+                          width: 1,
+                          thickness: 1,
+                          color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
+                        ),
 
-                  // Plus button (High-contrast tactical button)
-                  Tooltip(
-                    message: _zoomIndex < _zoomLevels.length - 1
-                        ? 'Zoom In to ${(_zoomLevels[_zoomIndex + 1] * 100).round()}%'
-                        : 'Maximum Zoom (400%)',
-                    child: InkWell(
-                      onTap: _zoomIndex < _zoomLevels.length - 1 ? _zoomIn : null,
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        width: 32,
-                        height: 30,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF1E242F) : Colors.white,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: _zoomIndex < _zoomLevels.length - 1
-                                ? (isDark ? Colors.white70 : const Color(0xFF475569))
-                                : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
-                            width: 1.5,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.05),
-                              blurRadius: 2,
-                              offset: const Offset(0, 1),
-                            ),
-                          ],
-                        ),
-                        child: Center(
-                          child: Text(
-                            '+',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              height: 1.0,
-                              color: _zoomIndex < _zoomLevels.length - 1
-                                  ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                  : (isDark ? Colors.white38 : const Color(0xFF94A3B8)),
+                        // Preset Dropdown (compact width, perfectly sized for percentage text)
+                        PopupMenuButton<double>(
+                          tooltip: 'Select Display Size (Default: 200%)',
+                          color: isDark ? const Color(0xFF24272D) : Colors.white,
+                          initialValue: _displayScale,
+                          onSelected: _setZoom,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${(_displayScale * 100).round()}%',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.bold,
+                                    color: _zoomIndex == 5
+                                        ? Colors.tealAccent
+                                        : (isDark ? Colors.white : const Color(0xFF0F172A)),
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                Icon(
+                                  Icons.arrow_drop_down,
+                                  size: 14,
+                                  color: isDark ? Colors.white60 : const Color(0xFF475569),
+                                ),
+                              ],
                             ),
                           ),
+                          itemBuilder: (context) => _zoomLevels.map((scale) {
+                            final pct = (scale * 100).round();
+                            final w = (240 * scale).round();
+                            final h = (320 * scale).round();
+                            final isDefault = (scale == 2.0);
+                            final isCurrent = (scale == _displayScale);
+                            return PopupMenuItem<double>(
+                              value: scale,
+                              height: 30,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    '$pct%  ($w×$h px)${isDefault ? ' [Default]' : ''}',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
+                                      color: isCurrent
+                                          ? Colors.teal
+                                          : (isDark
+                                              ? (isDefault ? Colors.white : Colors.white70)
+                                              : (isDefault ? Colors.black : const Color(0xFF334155))),
+                                    ),
+                                  ),
+                                  if (isCurrent)
+                                    const Icon(Icons.check, size: 14, color: Colors.teal),
+                                ],
+                              ),
+                            );
+                          }).toList(),
                         ),
-                      ),
+                        VerticalDivider(
+                          width: 1,
+                          thickness: 1,
+                          color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
+                        ),
+
+                        // Plus button
+                        Tooltip(
+                          message: _zoomIndex < _zoomLevels.length - 1
+                              ? 'Zoom In to ${(_zoomLevels[_zoomIndex + 1] * 100).round()}%'
+                              : 'Maximum Zoom (400%)',
+                          child: InkWell(
+                            onTap: _zoomIndex < _zoomLevels.length - 1 ? _zoomIn : null,
+                            borderRadius: const BorderRadius.horizontal(right: Radius.circular(5)),
+                            child: Container(
+                              width: 26,
+                              alignment: Alignment.center,
+                              child: Text(
+                                '+',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  height: 1.0,
+                                  color: _zoomIndex < _zoomLevels.length - 1
+                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                      : (isDark ? Colors.white24 : const Color(0xFF94A3B8)),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 6),
 
                   // Resample Method button
                   PopupMenuButton<SlmResampleMethod>(
@@ -565,17 +626,18 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                       });
                     },
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      height: 28,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
                       decoration: BoxDecoration(
-                        color: isDark ? Colors.black54 : Colors.white,
-                        borderRadius: BorderRadius.circular(3),
+                        color: isDark ? const Color(0xFF1E242F) : Colors.white,
+                        borderRadius: BorderRadius.circular(6),
                         border: Border.all(
                           color: _isNative100Percent
                               ? Colors.green
                               : (_resampleMethod == SlmResampleMethod.lanczos
                                   ? Colors.teal
                                   : (isDark ? Colors.white24 : const Color(0xFFCBD5E1))),
-                          width: 0.8,
+                          width: 1.0,
                         ),
                       ),
                       child: Row(
@@ -583,20 +645,20 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                         children: [
                           Icon(
                             _getResampleIcon(_resampleMethod),
-                            size: 11,
+                            size: 13,
                             color: _isNative100Percent ? Colors.green : Colors.teal,
                           ),
-                          const SizedBox(width: 3),
+                          const SizedBox(width: 4),
                           Text(
                             _getResampleShortLabel(_resampleMethod),
                             style: TextStyle(
-                              fontSize: 9.5,
+                              fontSize: 10.5,
                               fontWeight: FontWeight.bold,
                               color: _isNative100Percent ? Colors.green : (isDark ? Colors.white70 : const Color(0xFF334155)),
-                              letterSpacing: 0.3,
                             ),
                           ),
-                          Icon(Icons.arrow_drop_down, size: 10, color: isDark ? Colors.white38 : Colors.black38),
+                          const SizedBox(width: 2),
+                          Icon(Icons.arrow_drop_down, size: 12, color: isDark ? Colors.white38 : Colors.black38),
                         ],
                       ),
                     ),
@@ -642,47 +704,163 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                       ),
                     ],
                   ),
-                  if (_zoomIndex != 5) ...[
-                    const SizedBox(width: 4),
-                    TextButton(
-                      onPressed: _resetZoom,
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+
+                  // Reset 200% button
+                  if (_zoomIndex != 5)
+                    Container(
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.teal.withValues(alpha: 0.15) : Colors.teal.shade50,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.teal.withValues(alpha: 0.4), width: 1.0),
                       ),
-                      child: const Text('Reset 200%', style: TextStyle(fontSize: 10, color: Colors.tealAccent)),
+                      child: TextButton(
+                        onPressed: _resetZoom,
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('Reset 200%', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.tealAccent)),
+                      ),
                     ),
-                  ],
-                  if (appState.isConnected) ...[
-                    const SizedBox(width: 4),
-                    // Quick Wake Screen Button
-                    IconButton(
-                      icon: const Icon(Icons.wb_sunny_outlined, size: 16, color: Colors.amberAccent),
-                      tooltip: 'Wake Physical SLM Display Backlight',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () async {
-                        await appState.wakeSlmScreen();
-                        if (context.mounted) _showToast(context, 'Wake command sent to SLM display');
-                      },
+
+                  // Hardware Actions Toolbar
+                  if (appState.isConnected || appState.isDemo) ...[
+                    // 1. Independent Screen On Button (Physical SLM Display wake only, no Locate LED ring)
+                    Container(
+                      margin: const EdgeInsets.only(left: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.amber.withValues(alpha: 0.35), width: 1.0),
+                      ),
+                      child: IconButton(
+                        icon: const Icon(Icons.wb_sunny_outlined, size: 20, color: Colors.amberAccent),
+                        tooltip: 'Screen On: Turn on SLM Display',
+                        constraints: const BoxConstraints.tightFor(width: 38, height: 32),
+                        padding: EdgeInsets.zero,
+                        onPressed: () => _handlePhysicalScreenOn(context, appState),
+                      ),
                     ),
-                    const SizedBox(width: 2),
+                    // 2. Independent Screen Off Button (Physical SLM Display sleep, no measurement interruption)
+                    Container(
+                      margin: const EdgeInsets.only(left: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.indigoAccent.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.indigoAccent.withValues(alpha: 0.35), width: 1.0),
+                      ),
+                      child: IconButton(
+                        icon: const Icon(Icons.nights_stay_outlined, size: 20, color: Colors.indigoAccent),
+                        tooltip: 'Screen Off: Turn off SLM Display',
+                        constraints: const BoxConstraints.tightFor(width: 38, height: 32),
+                        padding: EdgeInsets.zero,
+                        onPressed: () => _handlePhysicalScreenOff(context, appState),
+                      ),
+                    ),
+                    // 3. Wake / Find / Identify Button (Find SLM - Flashes Front LED Ring)
+                    Container(
+                      margin: const EdgeInsets.only(left: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.amber.withValues(alpha: 0.4), width: 1.0),
+                      ),
+                      child: IconButton(
+                        icon: const Icon(Icons.flash_on, size: 20, color: Colors.amberAccent),
+                        tooltip: 'Wake Screen & Identify Front LED',
+                        constraints: const BoxConstraints.tightFor(width: 38, height: 32),
+                        padding: EdgeInsets.zero,
+                        onPressed: (appState.isConnected || appState.isDemo)
+                            ? () async {
+                                final ok = await appState.identifyDevice();
+                                if (context.mounted) {
+                                  _showToast(context, ok ? 'SLM: Device Identified (LED flashing)' : 'SLM: Wake/Identify command sent');
+                                }
+                              }
+                            : null,
+                      ),
+                    ),
                     // Check Screen Status Diagnostic Button
-                    IconButton(
-                      icon: const Icon(Icons.troubleshoot, size: 16, color: HbkgColors.blueSecondary),
-                      tooltip: 'Check Screen Status & Refresh Diagnostics',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => _showScreenDiagnosticDialog(context, appState),
+                    Container(
+                      margin: const EdgeInsets.only(left: 4),
+                      decoration: BoxDecoration(
+                        color: HbkgColors.blueSecondary.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: HbkgColors.blueSecondary.withValues(alpha: 0.3), width: 1.0),
+                      ),
+                      child: IconButton(
+                        icon: const Icon(Icons.troubleshoot, size: 20, color: HbkgColors.blueSecondary),
+                        tooltip: 'Check Screen Status & Refresh Diagnostics',
+                        constraints: const BoxConstraints.tightFor(width: 38, height: 32),
+                        padding: EdgeInsets.zero,
+                        onPressed: () => _showScreenDiagnosticDialog(context, appState),
+                      ),
                     ),
-                    const SizedBox(width: 2),
-                    IconButton(
-                      icon: const Icon(Icons.refresh, size: 16, color: Colors.white70),
-                      tooltip: 'Refresh Screen Frame',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () async {
-                        await appState.webXiClient.fetchDisplayImage();
-                      },
+                    // Refresh Screen Frame Button
+                    Container(
+                      margin: const EdgeInsets.only(left: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.white24, width: 1.0),
+                      ),
+                      child: IconButton(
+                        icon: const Icon(Icons.refresh, size: 20, color: Colors.white),
+                        tooltip: 'Refresh Screen Frame',
+                        constraints: const BoxConstraints.tightFor(width: 38, height: 32),
+                        padding: EdgeInsets.zero,
+                        onPressed: () async {
+                          await appState.webXiClient.fetchDisplayImage();
+                        },
+                      ),
                     ),
+                    // Display Invert Button
+                    Container(
+                      margin: const EdgeInsets.only(left: 4),
+                      decoration: BoxDecoration(
+                        color: _isScreenInverted
+                            ? Colors.cyan.withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: _isScreenInverted ? Colors.cyanAccent.withValues(alpha: 0.5) : Colors.white24,
+                          width: 1.0,
+                        ),
+                      ),
+                      child: IconButton(
+                        icon: Icon(
+                          _isScreenInverted ? Icons.invert_colors : Icons.invert_colors_off,
+                          size: 20,
+                          color: _isScreenInverted ? Colors.cyanAccent : Colors.white70,
+                        ),
+                        tooltip: _isScreenInverted ? 'Normal Display (Invert On)' : 'Invert Display Colours',
+                        constraints: const BoxConstraints.tightFor(width: 38, height: 32),
+                        padding: EdgeInsets.zero,
+                        onPressed: () {
+                          setState(() => _isScreenInverted = !_isScreenInverted);
+                        },
+                      ),
+                    ),
+                    // SLM About Data Button (Enlarged)
+                    Container(
+                      margin: const EdgeInsets.only(left: 6),
+                      decoration: BoxDecoration(
+                        color: HbkgColors.blueSecondary.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: HbkgColors.blueSecondary.withValues(alpha: 0.4), width: 1.2),
+                      ),
+                      child: IconButton(
+                        icon: const Icon(Icons.info_outline, size: 24, color: HbkgColors.blueSecondary),
+                        tooltip: 'SLM About Data & Hardware Info',
+                        constraints: const BoxConstraints.tightFor(width: 44, height: 36),
+                        padding: EdgeInsets.zero,
+                        onPressed: () => SlmAboutDataDialog.show(context),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const SlmGpsStatusBadge(compact: true),
                   ],
                 ],
               ),
@@ -723,34 +901,39 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                     children: [
                       // Layer 1: Screen Image (with reduced opacity if sleeping or disconnected)
                       Positioned.fill(
-                        child: Opacity(
-                          opacity: appState.isScreenSleeping
-                              ? 0.55
-                              : (!appState.isConnected && !appState.isDemo ? 0.35 : 1.0),
-                          child: appState.latestDisplayFrame != null
-                              ? Image.memory(
-                                  appState.latestDisplayFrame!,
-                                  width: 240 * _displayScale,
-                                  height: 320 * _displayScale,
-                                  fit: BoxFit.contain,
-                                  gaplessPlayback: true,
-                                  filterQuality: _effectiveFilterQuality,
-                                  isAntiAlias: !_isNative100Percent && (_effectiveFilterQuality != FilterQuality.none),
-                                )
-                              : SizedBox(
-                                  width: 240 * _displayScale,
-                                  height: 320 * _displayScale,
-                                  child: FittedBox(
+                        child: ColorFiltered(
+                          colorFilter: _isScreenInverted
+                              ? const ColorFilter.matrix(_invertMatrix)
+                              : const ColorFilter.mode(Colors.transparent, BlendMode.dst),
+                          child: Opacity(
+                            opacity: appState.isScreenSleeping
+                                ? 0.55
+                                : (!appState.isConnected && !appState.isDemo ? 0.35 : 1.0),
+                            child: appState.latestDisplayFrame != null
+                                ? Image.memory(
+                                    appState.latestDisplayFrame!,
+                                    width: 240 * _displayScale,
+                                    height: 320 * _displayScale,
                                     fit: BoxFit.contain,
-                                    child: SizedBox(
-                                      width: 240,
-                                      height: 320,
-                                      child: appState.isDemo
-                                          ? _buildVirtualLcd(appState)
-                                          : _buildOfflineDisplayPlaceholder(context, appState),
+                                    gaplessPlayback: true,
+                                    filterQuality: _effectiveFilterQuality,
+                                    isAntiAlias: !_isNative100Percent && (_effectiveFilterQuality != FilterQuality.none),
+                                  )
+                                : SizedBox(
+                                    width: 240 * _displayScale,
+                                    height: 320 * _displayScale,
+                                    child: FittedBox(
+                                      fit: BoxFit.contain,
+                                      child: SizedBox(
+                                        width: 240,
+                                        height: 320,
+                                        child: appState.isDemo
+                                            ? _buildVirtualLcd(appState)
+                                            : _buildOfflineDisplayPlaceholder(context, appState),
+                                      ),
                                     ),
                                   ),
-                                ),
+                          ),
                         ),
                       ),
 
@@ -878,6 +1061,36 @@ class _SlmScreenViewState extends State<SlmScreenView> {
         ],
       ),
     );
+  }
+
+  Future<void> _handlePhysicalScreenOn(BuildContext context, AppState appState) async {
+    final res = await appState.requestPhysicalScreenOn();
+    if (context.mounted) {
+      if (appState.isDemo) {
+        _showToast(context, res.message);
+      } else {
+        await SlmDisplayControlDialog.show(
+          context,
+          action: DisplayAction.screenOn,
+          initialResult: res,
+        );
+      }
+    }
+  }
+
+  Future<void> _handlePhysicalScreenOff(BuildContext context, AppState appState) async {
+    final res = await appState.requestPhysicalScreenOff();
+    if (context.mounted) {
+      if (appState.isDemo) {
+        _showToast(context, res.message);
+      } else {
+        await SlmDisplayControlDialog.show(
+          context,
+          action: DisplayAction.screenOff,
+          initialResult: res,
+        );
+      }
+    }
   }
 
   void _showScreenDiagnosticDialog(BuildContext context, AppState appState) {
@@ -1052,14 +1265,68 @@ class _SlmScreenViewState extends State<SlmScreenView> {
 
   /// High-Contrast Virtual LCD/OLED Screen for Demo simulation
   Widget _buildVirtualLcd(AppState appState) {
+    if (appState.isPhysicalDisplayAsleep) {
+      return Container(
+        padding: const EdgeInsets.all(24),
+        color: Colors.black,
+        alignment: Alignment.center,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.nights_stay_outlined, size: 40, color: Colors.white24),
+            const SizedBox(height: 12),
+            const Text(
+              'SLM PHYSICAL DISPLAY ASLEEP',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white60,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.0,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Acoustic DSP running in low-power sleep mode.\nClick "Screen On" above to illuminate display.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white38,
+                fontSize: 10,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final data = appState.latestData;
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
       color: HbkgColors.slmLcdBg,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEA580C),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: const Text(
+              'DEMO VIRTUAL TWIN — SIMULATED HARDWARE',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 8.0,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -1086,43 +1353,51 @@ class _SlmScreenViewState extends State<SlmScreenView> {
           ),
           const Spacer(),
           Center(
-            child: Column(
-              children: [
-                const Text(
-                  'LAF',
-                  style: TextStyle(color: HbkgColors.slmLcdGreen, fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      data.laf.toStringAsFixed(1),
-                      style: const TextStyle(
-                        color: HbkgColors.slmLcdText,
-                        fontSize: 48,
-                        fontWeight: FontWeight.bold,
-                        fontFamily: 'monospace',
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                children: [
+                  const Text(
+                    'LAF',
+                    style: TextStyle(color: HbkgColors.slmLcdGreen, fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        data.laf.toStringAsFixed(1),
+                        style: const TextStyle(
+                          color: HbkgColors.slmLcdText,
+                          fontSize: 48,
+                          fontWeight: FontWeight.bold,
+                          fontFamily: 'monospace',
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                    const Text('dB', style: TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.bold)),
-                  ],
-                ),
-              ],
+                      const SizedBox(width: 4),
+                      const Text('dB', style: TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
           const Spacer(),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _buildSubReadout('LAeq', AcousticData.formatDb(data.laeq)),
-              _buildSubReadout('LCpeak', data.lcpeak.toStringAsFixed(1)),
-              _buildSubReadout('LZeq', AcousticData.formatDb(data.lzeq)),
-            ],
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildSubReadout('LAeq', AcousticData.formatDb(data.laeq)),
+                const SizedBox(width: 12),
+                _buildSubReadout('LCpeak', data.lcpeak.toStringAsFixed(1)),
+                const SizedBox(width: 12),
+                _buildSubReadout('LZeq', AcousticData.formatDb(data.lzeq)),
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           LinearProgressIndicator(
             value: (data.laf - 20).clamp(0, 110) / 110,
             backgroundColor: Colors.white12,
@@ -1279,6 +1554,8 @@ class _SlmScreenViewState extends State<SlmScreenView> {
                           label: const Text('Options', style: TextStyle(fontSize: 12)),
                           onPressed: () => _showScreenshotOptionsDialog(context),
                         ),
+                        const SizedBox(width: 8),
+                        AcousticAnnotationsToolbar(appState: appState, isCompact: true),
                       ],
                     ),
                     const SizedBox(height: 6),

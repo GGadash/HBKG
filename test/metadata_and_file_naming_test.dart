@@ -91,7 +91,7 @@ void main() {
       expect(meta.project, equals('Industry Name / Date'));
       expect(meta.operator, equals('CEA'));
       expect(meta.client, equals('Industry'));
-      expect(meta.metadataAll, isTrue);
+      expect(meta.metadataAll, isFalse);
       expect(meta.selectedFields.contains(MetadataField.gps), isTrue);
       expect(meta.selectedFields.contains(MetadataField.point), isTrue);
       expect(meta.selectedFields.contains(MetadataField.location), isTrue);
@@ -102,6 +102,7 @@ void main() {
 
     test('toWebXiPayload generates authoritative Web-XI slots 1 to 9 and MetadataAll', () {
       final meta = const AppMetadata().copyWith(
+        metadataAll: true,
         point: 'P1-North',
         location: 'East Quay Facility',
         project: 'Port City Sound Assessment',

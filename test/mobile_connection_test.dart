@@ -25,7 +25,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Navigate to 'Connection' tab on mobile NavigationBar (5th button milestone)
-      final connectionNav = find.widgetWithText(NavigationDestination, 'Connection');
+      final connectionNav = find.widgetWithText(NavigationDestination, 'Connect');
       expect(connectionNav, findsOneWidget);
       await tester.tap(connectionNav);
       await tester.pumpAndSettle();
@@ -44,7 +44,7 @@ void main() {
 
       // 3. Segmented Button for connection modes
       expect(find.text('Instrument AP Mode'), findsOneWidget);
-      expect(find.text('Hotspot / Field LAN'), findsOneWidget);
+      expect(find.text('Hotspot / LAN (Wi-Fi)'), findsOneWidget);
 
       // 4. AP Mode Guidance Card
       expect(find.text('Direct Instrument Wi-Fi Access Point'), findsOneWidget);
@@ -63,7 +63,7 @@ void main() {
       expect(find.text('Auto Time Sync on Connect'), findsOneWidget);
     });
 
-    testWidgets('Mode selector toggles between Instrument AP and Hotspot / Field LAN guidance',
+    testWidgets('Mode selector toggles between Instrument AP and Hotspot / LAN (Wi-Fi) guidance',
         (WidgetTester tester) async {
       tester.view.physicalSize = const Size(412, 892);
       tester.view.devicePixelRatio = 1.0;
@@ -73,15 +73,15 @@ void main() {
       await tester.pumpAndSettle();
 
       // Navigate to Connection screen
-      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connect'));
       await tester.pumpAndSettle();
 
       // Initial state: AP Mode
       expect(find.text('Direct Instrument Wi-Fi Access Point'), findsOneWidget);
       expect(find.text('Connect to AP (192.168.1.1)'), findsOneWidget);
 
-      // Switch to Hotspot / Field LAN
-      await tester.tap(find.text('Hotspot / Field LAN'));
+      // Switch to Hotspot / LAN (Wi-Fi)
+      await tester.tap(find.text('Hotspot / LAN (Wi-Fi)'));
       await tester.pumpAndSettle();
 
       // Verify Hotspot / LAN card is active
@@ -106,7 +106,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Navigate to Connection screen
-      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connect'));
       await tester.pumpAndSettle();
 
       // Tap 'Launch Simulated Demo Studio'
@@ -141,7 +141,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Navigate to Connection screen and activate demo
-      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connect'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Launch Simulated Demo Studio'));
@@ -189,7 +189,7 @@ void main() {
       await tester.pumpWidget(const HbkgApp());
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connect'));
       await tester.pumpAndSettle();
 
       // Ensure 192.168.137.214 (LAN) chip is visible
@@ -202,7 +202,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Verify text field updated
-      final textField = tester.widget<TextField>(find.byType(TextField));
+      final textField = tester.widget<TextField>(find.byType(TextField).first);
       expect(textField.controller?.text, equals('192.168.137.214'));
     });
 
@@ -214,7 +214,7 @@ void main() {
       await tester.pumpWidget(const HbkgApp());
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connect'));
       await tester.pumpAndSettle();
 
       // Ensure switch is visible
@@ -244,7 +244,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // In landscape phone, navigate to Connection
-      await tester.tap(find.widgetWithText(NavigationDestination, 'Connection'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Connect'));
       await tester.pumpAndSettle();
 
       // Must render MobileConnectionView cleanly

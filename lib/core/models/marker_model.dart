@@ -54,18 +54,56 @@ enum MarkerCategory {
   }
 }
 
+/// Lifecycle workflow options for resetting or preserving acoustic event markers across measurements
+enum MarkerClearingWorkflow {
+  promptAfterExport, // Prompt to Clear after Export / Save (Default)
+  doubleTapStop,     // Clear on Double-Tap Stop (when idle)
+  promptOnNewStart,  // Prompt to Clear on New Measurement Start
+  manualOnly,        // Manual Only (Use Clear button)
+}
+
+extension MarkerClearingWorkflowExt on MarkerClearingWorkflow {
+  String get label {
+    switch (this) {
+      case MarkerClearingWorkflow.promptAfterExport:
+        return 'Prompt after Export / Save (Default)';
+      case MarkerClearingWorkflow.doubleTapStop:
+        return 'Double-tap Stop button when idle';
+      case MarkerClearingWorkflow.promptOnNewStart:
+        return 'Prompt on New Measurement Start';
+      case MarkerClearingWorkflow.manualOnly:
+        return 'Manual Only (Clear Button)';
+    }
+  }
+
+  String get description {
+    switch (this) {
+      case MarkerClearingWorkflow.promptAfterExport:
+        return 'Prompts to clear session markers immediately after saving or exporting.';
+      case MarkerClearingWorkflow.doubleTapStop:
+        return 'Clears markers if Stop button is tapped a second time while stopped.';
+      case MarkerClearingWorkflow.promptOnNewStart:
+        return 'Prompts to clear previous markers when starting a new measurement run.';
+      case MarkerClearingWorkflow.manualOnly:
+        return 'Keeps markers until explicitly cleared with the Clear Markers button.';
+    }
+  }
+}
+
 /// Context providing active measurement timing and hardware clock information
 class MarkerMeasurementContext {
   final bool isMeasurementActive;
   final DateTime? measurementStartTime;
   final DateTime? currentSlmTime;
   final bool isSlmSource; // true if physical SLM, false if local/demo
+  final double? currentElapsedSeconds;
 
   const MarkerMeasurementContext({
     required this.isMeasurementActive,
     this.measurementStartTime,
     this.currentSlmTime,
     this.isSlmSource = false,
+    this.currentElapsedSeconds,
   });
 }
 
@@ -359,11 +397,15 @@ class MarkerEngine extends ChangeNotifier {
         if (slmEnd != null) {
           m.slmEndTimestamp = slmEnd;
         }
-        if (m.measurementStartOffsetSeconds != null && ctx.measurementStartTime != null) {
-          final endSec = adjustedEnd.difference(ctx.measurementStartTime!).inMilliseconds / 1000.0;
+        if (m.measurementStartOffsetSeconds != null &&
+            (ctx.currentElapsedSeconds != null || ctx.measurementStartTime != null)) {
+          final rawEndSec = ctx.currentElapsedSeconds ??
+              (now.difference(ctx.measurementStartTime!).inMilliseconds / 1000.0);
+          final endSec = _postDelaySeconds > 0 ? rawEndSec + _postDelaySeconds : rawEndSec;
           m.measurementEndOffsetSeconds = endSec;
           final startSec = m.measurementStartOffsetSeconds!;
-          m.measurementTimeStamp = '${startSec.toStringAsFixed(1)}s - ${endSec.toStringAsFixed(1)}s (+${formatTimeOffset(startSec)} - +${formatTimeOffset(endSec)})';
+          m.measurementTimeStamp =
+              '${startSec.toStringAsFixed(1)}s - ${endSec.toStringAsFixed(1)}s (+${formatTimeOffset(startSec)} - +${formatTimeOffset(endSec)})';
         }
       }
     } else {
@@ -381,8 +423,10 @@ class MarkerEngine extends ChangeNotifier {
 
       double? startOffset;
       String? measTimeStamp;
-      if (ctx.isMeasurementActive && ctx.measurementStartTime != null) {
-        final rawOffset = now.difference(ctx.measurementStartTime!).inMilliseconds / 1000.0;
+      if (ctx.isMeasurementActive &&
+          (ctx.currentElapsedSeconds != null || ctx.measurementStartTime != null)) {
+        final rawOffset = ctx.currentElapsedSeconds ??
+            (now.difference(ctx.measurementStartTime!).inMilliseconds / 1000.0);
         // Clamp to >= 0 so pre-delay does not precede measurement start
         startOffset = (rawOffset - _preDelaySeconds).clamp(0.0, double.infinity);
         measTimeStamp = '${startOffset.toStringAsFixed(1)}s (+${formatTimeOffset(startOffset)})';
@@ -406,18 +450,32 @@ class MarkerEngine extends ChangeNotifier {
   void stopAllMarkers() {
     final now = DateTime.now();
     final ctx = contextProvider?.call() ?? const MarkerMeasurementContext(isMeasurementActive: false);
+    final adjustedEnd = _postDelaySeconds > 0
+        ? now.add(Duration(seconds: _postDelaySeconds))
+        : now;
+    DateTime? slmEnd;
+    if (ctx.isSlmSource && ctx.currentSlmTime != null) {
+      slmEnd = _postDelaySeconds > 0
+          ? ctx.currentSlmTime!.add(Duration(seconds: _postDelaySeconds))
+          : ctx.currentSlmTime;
+    }
+
     var changed = false;
     for (final m in _markers) {
       if (m.isActive) {
-        m.endTimestamp = now;
-        if (ctx.isSlmSource && ctx.currentSlmTime != null) {
-          m.slmEndTimestamp = ctx.currentSlmTime;
+        m.endTimestamp = adjustedEnd;
+        if (slmEnd != null) {
+          m.slmEndTimestamp = slmEnd;
         }
-        if (m.measurementStartOffsetSeconds != null && ctx.measurementStartTime != null) {
-          final endSec = now.difference(ctx.measurementStartTime!).inMilliseconds / 1000.0;
+        if (m.measurementStartOffsetSeconds != null &&
+            (ctx.currentElapsedSeconds != null || ctx.measurementStartTime != null)) {
+          final rawEndSec = ctx.currentElapsedSeconds ??
+              (now.difference(ctx.measurementStartTime!).inMilliseconds / 1000.0);
+          final endSec = _postDelaySeconds > 0 ? rawEndSec + _postDelaySeconds : rawEndSec;
           m.measurementEndOffsetSeconds = endSec;
           final startSec = m.measurementStartOffsetSeconds!;
-          m.measurementTimeStamp = '${startSec.toStringAsFixed(1)}s - ${endSec.toStringAsFixed(1)}s (+${formatTimeOffset(startSec)} - +${formatTimeOffset(endSec)})';
+          m.measurementTimeStamp =
+              '${startSec.toStringAsFixed(1)}s - ${endSec.toStringAsFixed(1)}s (+${formatTimeOffset(startSec)} - +${formatTimeOffset(endSec)})';
         }
         changed = true;
       }
@@ -498,6 +556,18 @@ class MarkerEngine extends ChangeNotifier {
     return active.last.duration.inSeconds;
   }
 
+  /// Adds a recorded marker to the engine.
+  void addMarker(AcousticMarker marker) {
+    _markers.add(marker);
+    notifyListeners();
+  }
+
+  /// Appends multiple markers to the engine.
+  void addMarkers(Iterable<AcousticMarker> markers) {
+    _markers.addAll(markers);
+    notifyListeners();
+  }
+
   /// Clears all markers.
   void clear() {
     _markers.clear();
@@ -550,5 +620,47 @@ class MarkerEngine extends ChangeNotifier {
     final csvFile = File('$baseWithoutExt.markers.csv');
     final csvLines = [AcousticMarker.csvHeader(), ..._markers.map((m) => m.toCsvRow())];
     await csvFile.writeAsString(csvLines.join('\n'));
+  }
+}
+
+/// Represents an archived set of acoustic event markers scoped to a specific measurement session.
+class ArchivedMarkerSession {
+  final String sessionId;
+  final DateTime localTimestamp;
+  final int sessionIndex;
+  final String slmMeasurementNumber;
+  final List<AcousticMarker> markers;
+  final String? filePath;
+
+  const ArchivedMarkerSession({
+    required this.sessionId,
+    required this.localTimestamp,
+    required this.sessionIndex,
+    required this.slmMeasurementNumber,
+    required this.markers,
+    this.filePath,
+  });
+
+  int get totalMarkers => markers.length;
+
+  Map<String, dynamic> toJson() => {
+    'sessionId': sessionId,
+    'localTimestamp': localTimestamp.toIso8601String(),
+    'sessionIndex': sessionIndex,
+    'slmMeasurementNumber': slmMeasurementNumber,
+    'totalMarkers': markers.length,
+    'markers': markers.map((m) => m.toJson()).toList(),
+  };
+
+  factory ArchivedMarkerSession.fromJson(Map<String, dynamic> json, {String? filePath}) {
+    final rawMarkers = json['markers'] as List<dynamic>? ?? [];
+    return ArchivedMarkerSession(
+      sessionId: json['sessionId']?.toString() ?? 'session_${DateTime.now().millisecondsSinceEpoch}',
+      localTimestamp: DateTime.tryParse(json['localTimestamp']?.toString() ?? '') ?? DateTime.now(),
+      sessionIndex: (json['sessionIndex'] as num?)?.toInt() ?? 1,
+      slmMeasurementNumber: json['slmMeasurementNumber']?.toString() ?? '',
+      markers: rawMarkers.map((m) => AcousticMarker.fromJson(m as Map<String, dynamic>)).toList(),
+      filePath: filePath,
+    );
   }
 }

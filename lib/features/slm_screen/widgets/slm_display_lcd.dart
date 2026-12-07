@@ -147,14 +147,68 @@ class SlmDisplayLcd extends StatelessWidget {
 
   /// High-Contrast Virtual LCD Screen for Demo simulation
   Widget _buildVirtualLcd(AppState appState) {
+    if (appState.isPhysicalDisplayAsleep) {
+      return Container(
+        padding: const EdgeInsets.all(24),
+        color: Colors.black,
+        alignment: Alignment.center,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.nights_stay_outlined, size: 40, color: Colors.white24),
+            const SizedBox(height: 12),
+            const Text(
+              'SLM PHYSICAL DISPLAY ASLEEP',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white60,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.0,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Acoustic DSP running in low-power sleep mode.\nTap "Screen On" to illuminate display.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white38,
+                fontSize: 10,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final data = appState.latestData;
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
       color: HbkgColors.slmLcdBg,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEA580C),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: const Text(
+              'DEMO VIRTUAL TWIN — SIMULATED HARDWARE',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 8.0,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -181,43 +235,51 @@ class SlmDisplayLcd extends StatelessWidget {
           ),
           const Spacer(),
           Center(
-            child: Column(
-              children: [
-                const Text(
-                  'LAF',
-                  style: TextStyle(color: HbkgColors.slmLcdGreen, fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      data.laf.toStringAsFixed(1),
-                      style: const TextStyle(
-                        color: HbkgColors.slmLcdText,
-                        fontSize: 48,
-                        fontWeight: FontWeight.bold,
-                        fontFamily: 'monospace',
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                children: [
+                  const Text(
+                    'LAF',
+                    style: TextStyle(color: HbkgColors.slmLcdGreen, fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        data.laf.toStringAsFixed(1),
+                        style: const TextStyle(
+                          color: HbkgColors.slmLcdText,
+                          fontSize: 48,
+                          fontWeight: FontWeight.bold,
+                          fontFamily: 'monospace',
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                    const Text('dB', style: TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.bold)),
-                  ],
-                ),
-              ],
+                      const SizedBox(width: 4),
+                      const Text('dB', style: TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
           const Spacer(),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _buildSubReadout('LAeq', AcousticData.formatDb(data.laeq)),
-              _buildSubReadout('LCpeak', data.lcpeak.toStringAsFixed(1)),
-              _buildSubReadout('LZeq', AcousticData.formatDb(data.lzeq)),
-            ],
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildSubReadout('LAeq', AcousticData.formatDb(data.laeq)),
+                const SizedBox(width: 12),
+                _buildSubReadout('LCpeak', data.lcpeak.toStringAsFixed(1)),
+                const SizedBox(width: 12),
+                _buildSubReadout('LZeq', AcousticData.formatDb(data.lzeq)),
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           LinearProgressIndicator(
             value: (data.laf - 20).clamp(0, 110) / 110,
             backgroundColor: Colors.white12,

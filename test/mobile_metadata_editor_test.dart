@@ -20,7 +20,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 7));
       await tester.pumpAndSettle();
 
       // 1. MobileMetadataView must be active, desktop master card should NOT be present
@@ -51,12 +51,13 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 7));
       await tester.pumpAndSettle();
 
       // Tap Templates button in hero card
       final templateButton = find.byIcon(Icons.auto_awesome);
       expect(templateButton, findsOneWidget);
+      await tester.ensureVisible(templateButton);
       await tester.tap(templateButton);
       await tester.pumpAndSettle();
 
@@ -82,7 +83,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 7));
       await tester.pumpAndSettle();
 
       final getGpsButton = find.text('Get Device GPS Coordinates');
@@ -102,7 +103,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 7));
       await tester.pumpAndSettle();
 
       // Find Slot 2 switch
@@ -110,6 +111,7 @@ void main() {
       expect(switches, findsWidgets);
 
       // Toggle Slot 2 (index 2: 0=master, 1=slot1, 2=slot2)
+      await tester.ensureVisible(switches.at(2));
       await tester.tap(switches.at(2));
       await tester.pumpAndSettle();
 
@@ -123,16 +125,18 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 7));
       await tester.pumpAndSettle();
 
       // Tap Push All
       final pushButton = find.text('Push All');
+      await tester.ensureVisible(pushButton);
       await tester.tap(pushButton);
       await tester.pumpAndSettle();
 
       // Tap Fetch
       final fetchButton = find.text('Fetch');
+      await tester.ensureVisible(fetchButton);
       await tester.tap(fetchButton);
       await tester.pumpAndSettle();
 
@@ -146,22 +150,23 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 7));
       await tester.pumpAndSettle();
 
       final BuildContext context = tester.element(find.byType(MetadataEditorScreen));
       final appState = Provider.of<AppState>(context, listen: false);
 
-      // Initial state is true
-      expect(appState.metadata.metadataAll, isTrue);
+      // Initial state is false (turned off by default)
+      expect(appState.metadata.metadataAll, isFalse);
 
       // Toggle Master MetadataAll switch (first switch on screen)
       final masterSwitch = find.byType(Switch).first;
+      await tester.ensureVisible(masterSwitch);
       await tester.tap(masterSwitch);
       await tester.pumpAndSettle();
 
-      // MetadataAll should now be false in AppState
-      expect(appState.metadata.metadataAll, isFalse);
+      // MetadataAll should now be true in AppState
+      expect(appState.metadata.metadataAll, isTrue);
     });
 
     testWidgets('Phone Landscape Viewport (892 x 412) renders MobileMetadataView without overflow',
@@ -170,7 +175,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 7));
       await tester.pumpAndSettle();
 
       // MobileMetadataView should be active
@@ -184,7 +189,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 6));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 7));
       await tester.pumpAndSettle();
 
       // Desktop layout: MobileMetadataView is NOT rendered

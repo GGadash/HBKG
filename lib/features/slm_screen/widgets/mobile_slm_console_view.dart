@@ -13,6 +13,12 @@ import '../../../core/utils/file_naming.dart';
 import '../../../core/utils/storage_service.dart';
 import '../../../theme/hbkg_style.dart';
 import '../../common/adjustable_split_view.dart';
+import '../../common/acoustic_markers_card.dart';
+import '../../common/slm_gps_status_badge.dart';
+import '../../about/slm_about_data_dialog.dart';
+import '../../dashboard/widgets/slm_hardware_gps_card.dart';
+import '../../../core/services/slm_display_control_service.dart';
+import 'slm_display_control_dialog.dart';
 import '../media_recording_dialog.dart';
 import 'slm_display_lcd.dart';
 
@@ -54,10 +60,13 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
   // Pulse animation for status ring
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
+  bool _isScreenInverted = false;
+  double _currentZoomScale = 1.0;
 
   @override
   void initState() {
     super.initState();
+    _transformController.addListener(_onTransformChanged);
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
@@ -67,6 +76,35 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
     );
   }
 
+  void _onTransformChanged() {
+    final scale = _transformController.value.getMaxScaleOnAxis();
+    if ((scale - _currentZoomScale).abs() > 0.05 && mounted) {
+      setState(() => _currentZoomScale = scale);
+    }
+  }
+
+  void _zoomIn() {
+    setState(() {
+      _currentZoomScale = (_currentZoomScale + 0.5).clamp(1.0, 4.0);
+      _transformController.value = Matrix4.identity()..scale(_currentZoomScale);
+    });
+  }
+
+  void _zoomOut() {
+    setState(() {
+      _currentZoomScale = (_currentZoomScale - 0.5).clamp(1.0, 4.0);
+      _transformController.value = Matrix4.identity()..scale(_currentZoomScale);
+    });
+  }
+
+  void _resetZoom() {
+    setState(() {
+      _currentZoomScale = 1.0;
+      _transformController.value = Matrix4.identity();
+    });
+    _showToast('Zoom reset to 100%');
+  }
+
   @override
   void dispose() {
     _recordTimer?.cancel();
@@ -74,6 +112,7 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
     _keyRepeatTimer?.cancel();
     _keyInitialDelayTimer?.cancel();
     _pulseController.dispose();
+    _transformController.removeListener(_onTransformChanged);
     _transformController.dispose();
     super.dispose();
   }
@@ -366,12 +405,32 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 3. Tactile Hardware Keypad Console
           Expanded(
-            child: Center(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: _buildTactileKeypadConsole(context, appState, isDark, accent),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // 1. Tactile Hardware Keypad Console
+                  Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: _buildTactileKeypadConsole(context, appState, isDark, accent),
+                    ),
+                  ),
+
+                  const SizedBox(height: 10),
+
+                  // 2. Acoustic Event Marker Section
+                  const AcousticMarkersCard(compact: true),
+
+                  const SizedBox(height: 10),
+
+                  // 3. SLM About Data & Hardware Coordinates Card
+                  const SlmHardwareGpsCard(isCompact: true),
+
+                  const SizedBox(height: 4),
+                ],
               ),
             ),
           ),
@@ -426,128 +485,288 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
           ),
         ],
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          // Illuminated LED Ring
-          AnimatedBuilder(
-            animation: _pulseAnimation,
-            builder: (context, child) {
-              final scale = isPulsing ? _pulseAnimation.value : 1.0;
-              return Container(
-                width: 16,
-                height: 16,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: ringColor.withValues(alpha: scale),
-                  boxShadow: [
-                    BoxShadow(
-                      color: ringColor.withValues(alpha: scale * 0.8),
-                      blurRadius: 8 * scale,
-                      spreadRadius: 1 * scale,
-                    ),
-                  ],
-                ),
-                child: Center(
-                  child: Container(
-                    width: 6,
-                    height: 6,
-                    decoration: const BoxDecoration(
+          Row(
+            children: [
+              // Illuminated LED Ring
+              AnimatedBuilder(
+                animation: _pulseAnimation,
+                builder: (context, child) {
+                  final scale = isPulsing ? _pulseAnimation.value : 1.0;
+                  return Container(
+                    width: 16,
+                    height: 16,
+                    decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: Colors.white,
+                      color: ringColor.withValues(alpha: scale),
+                      boxShadow: [
+                        BoxShadow(
+                          color: ringColor.withValues(alpha: scale * 0.8),
+                          blurRadius: 8 * scale,
+                          spreadRadius: 1 * scale,
+                        ),
+                      ],
                     ),
-                  ),
-                ),
-              );
-            },
-          ),
+                    child: Center(
+                      child: Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
 
-          const SizedBox(width: 10),
+              const SizedBox(width: 8),
 
-          // Instrument Model & Status
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
+              // Instrument Model & Status
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Flexible(
-                      child: Text(
-                        appState.isConnected
-                            ? '${appState.deviceInfo.model} #${appState.deviceInfo.serialNumber}'
-                            : (appState.isDemo ? 'Demo Virtual Twin' : 'SLM Offline'),
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            appState.isConnected
+                                ? '${appState.deviceInfo.model} #${appState.deviceInfo.serialNumber}'
+                                : (appState.isDemo ? 'DEMO SIMULATOR (VIRTUAL TWIN)' : 'SLM Offline'),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                              color: appState.isDemo ? const Color(0xFFEA580C) : null,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (appState.isConnected) ...[
+                          const SizedBox(width: 6),
+                          Icon(
+                            appState.deviceInfo.batteryPercent <= 20 ? Icons.battery_alert : Icons.battery_std,
+                            size: 13,
+                            color: appState.deviceInfo.batteryPercent <= 20 ? Colors.redAccent : Colors.greenAccent,
+                          ),
+                          Text(
+                            '${appState.deviceInfo.batteryPercent}%',
+                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (appState.activeMeasurementDisplayName.isNotEmpty)
+                      Text(
+                        '${appState.activeMeasurementDisplayName} • $statusText' +
+                            (appState.activeMeasurementFileName.isNotEmpty && !appState.activeMeasurementFileName.startsWith('---')
+                                ? ' (${appState.activeMeasurementFileName})'
+                                : ''),
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w600,
+                          color: ringColor,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    else
+                      Text(
+                        statusText,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w600,
+                          color: ringColor,
+                        ),
                         overflow: TextOverflow.ellipsis,
                       ),
-                    ),
-                    if (appState.isConnected) ...[
-                      const SizedBox(width: 6),
-                      Icon(
-                        appState.deviceInfo.batteryPercent <= 20 ? Icons.battery_alert : Icons.battery_std,
-                        size: 13,
-                        color: appState.deviceInfo.batteryPercent <= 20 ? Colors.redAccent : Colors.greenAccent,
-                      ),
-                      Text(
-                        '${appState.deviceInfo.batteryPercent}%',
-                        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold),
-                      ),
-                    ],
                   ],
                 ),
-                Text(
-                  statusText,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: ringColor,
+              ),
+
+              // Keypad Arm / Lock Toggle
+              IconButton(
+                icon: Icon(
+                  appState.isKeypadArmed ? Icons.lock_open : Icons.lock,
+                  size: 17,
+                  color: appState.isKeypadArmed ? Colors.greenAccent : Colors.amberAccent,
+                ),
+                tooltip: appState.isKeypadArmed ? 'Keypad Armed (Tap to Lock)' : 'Keypad Locked (Tap to Arm)',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                onPressed: () {
+                  if (appState.isKeypadArmed) {
+                    appState.disarmKeypad();
+                    _showToast('Remote keypad locked against accidental taps.');
+                  } else {
+                    appState.armKeypad();
+                    _showToast('Remote keypad armed. Ready to control SLM.', color: Colors.greenAccent);
+                  }
+                },
+              ),
+
+              // Secondary Options Gear Button
+              IconButton(
+                icon: const Icon(Icons.settings_outlined, size: 17),
+                tooltip: 'Console & Stream Settings',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                onPressed: () => _openSecondarySettingsSheet(context, appState),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 6),
+          Divider(height: 1, color: Theme.of(context).brightness == Brightness.dark ? Colors.white12 : Colors.black12),
+          const SizedBox(height: 5),
+
+          // Row 2: Zoom Controls (- / + / %), Pinch Indicator, Invert, About Data & GPS Badge
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Zoom Segment: [-] [Pct%] [+]
+                Container(
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).brightness == Brightness.dark ? Colors.white10 : Colors.black.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(color: Theme.of(context).brightness == Brightness.dark ? Colors.white12 : Colors.black12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      InkWell(
+                        onTap: _currentZoomScale > 1.0 ? _zoomOut : null,
+                        borderRadius: const BorderRadius.horizontal(left: Radius.circular(5)),
+                        child: Container(
+                          width: 22,
+                          alignment: Alignment.center,
+                          child: Text(
+                            '−',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              color: _currentZoomScale > 1.0 ? (Theme.of(context).brightness == Brightness.dark ? Colors.white : Colors.black87) : Colors.grey,
+                            ),
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: _resetZoom,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          alignment: Alignment.center,
+                          child: Text(
+                            '${(_currentZoomScale * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.bold,
+                              color: _currentZoomScale > 1.0 ? Colors.tealAccent : (Theme.of(context).brightness == Brightness.dark ? Colors.white70 : Colors.black87),
+                            ),
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: _currentZoomScale < 4.0 ? _zoomIn : null,
+                        borderRadius: const BorderRadius.horizontal(right: Radius.circular(5)),
+                        child: Container(
+                          width: 22,
+                          alignment: Alignment.center,
+                          child: Text(
+                            '+',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              color: _currentZoomScale < 4.0 ? (Theme.of(context).brightness == Brightness.dark ? Colors.white : Colors.black87) : Colors.grey,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
+
+                const SizedBox(width: 5),
+
+                // Pinch to zoom Chip indicator (moved off LCD screen area)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: Colors.blue.withValues(alpha: 0.3)),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.pinch, size: 11, color: HbkgColors.blueSecondary),
+                      SizedBox(width: 3),
+                      Text(
+                        'Pinch 1x–4x',
+                        style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.bold, color: HbkgColors.blueSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(width: 8),
+
+                // Invert Screen Colors Button
+                IconButton(
+                  icon: Icon(
+                    _isScreenInverted ? Icons.invert_colors : Icons.invert_colors_off,
+                    size: 17,
+                    color: _isScreenInverted ? Colors.cyanAccent : Colors.grey,
+                  ),
+                  tooltip: _isScreenInverted ? 'Normal Display (Invert On)' : 'Invert Display Colours',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                  onPressed: () => setState(() => _isScreenInverted = !_isScreenInverted),
+                ),
+
+                // Screen On Button (Physical Display Wake Only)
+                IconButton(
+                  icon: const Icon(Icons.wb_sunny_outlined, size: 17, color: Colors.amberAccent),
+                  tooltip: 'Screen On: Turn on SLM Display',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                  onPressed: (appState.isConnected || appState.isDemo)
+                      ? () => _handlePhysicalScreenOn(context, appState)
+                      : null,
+                ),
+
+                // Screen Off Button (Physical Display Sleep)
+                IconButton(
+                  icon: const Icon(Icons.nights_stay_outlined, size: 17, color: Colors.indigoAccent),
+                  tooltip: 'Screen Off: Turn off SLM Display',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                  onPressed: (appState.isConnected || appState.isDemo)
+                      ? () => _handlePhysicalScreenOff(context, appState)
+                      : null,
+                ),
+
+                // SLM About Data Button (Added in mobile view)
+                IconButton(
+                  icon: const Icon(Icons.info_outline, size: 17, color: HbkgColors.blueSecondary),
+                  tooltip: 'SLM About Data & Hardware Info',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                  onPressed: () => SlmAboutDataDialog.show(context),
+                ),
+
+                const SizedBox(width: 2),
+
+                // SLM GPS Status Badge
+                SlmGpsStatusBadge(compact: true),
               ],
             ),
-          ),
-
-          // Wake / Identify Button
-          IconButton(
-            icon: const Icon(Icons.flash_on, size: 18, color: Colors.amberAccent),
-            tooltip: 'Wake Screen & Identify Front LED',
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            onPressed: appState.isConnected
-                ? () async {
-                    await appState.identifyDevice();
-                    _showToast('SLM: Wake & Identify command sent', icon: Icons.check_circle_outline, color: Colors.greenAccent);
-                  }
-                : null,
-          ),
-
-          // Keypad Arm / Lock Toggle
-          IconButton(
-            icon: Icon(
-              appState.isKeypadArmed ? Icons.lock_open : Icons.lock,
-              size: 18,
-              color: appState.isKeypadArmed ? Colors.greenAccent : Colors.amberAccent,
-            ),
-            tooltip: appState.isKeypadArmed ? 'Keypad Armed (Tap to Lock)' : 'Keypad Locked (Tap to Arm)',
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            onPressed: () {
-              if (appState.isKeypadArmed) {
-                appState.disarmKeypad();
-                _showToast('Remote keypad locked against accidental taps.');
-              } else {
-                appState.armKeypad();
-                _showToast('Remote keypad armed. Ready to control SLM.', color: Colors.greenAccent);
-              }
-            },
-          ),
-
-          // Secondary Options Gear Button
-          IconButton(
-            icon: const Icon(Icons.settings_outlined, size: 18),
-            tooltip: 'Console & Stream Settings',
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            onPressed: () => _openSecondarySettingsSheet(context, appState),
           ),
         ],
       ),
@@ -555,6 +774,9 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
   }
 
   (Color, String, bool) _resolveRingStatus(AppState appState) {
+    if (appState.isDemo) {
+      return (const Color(0xFFEA580C), 'DEMO SIMULATOR • Virtual Twin Stream', true);
+    }
     if (appState.isOffline) {
       return (Colors.redAccent, 'OFFLINE • Connect via Hotspot / Wi-Fi', false);
     }
@@ -604,40 +826,24 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
               minScale: 1.0,
               maxScale: 4.0,
               child: Center(
-                child: SlmDisplayLcd(
-                  scale: 1.0,
-                  repaintKey: _screenRepaintKey,
-                  onWake: () => setState(() {}),
-                ),
-              ),
-            ),
-
-            // Zoom hint overlay (bottom right)
-            Positioned(
-              bottom: 8,
-              right: 8,
-              child: InkWell(
-                onTap: () {
-                  _transformController.value = Matrix4.identity();
-                  _showToast('Zoom reset to fit');
-                },
-                borderRadius: BorderRadius.circular(4),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.65),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.pinch, size: 12, color: Colors.white70),
-                      SizedBox(width: 4),
-                      Text(
-                        'Pinch 1x–4x',
-                        style: TextStyle(fontSize: 9, color: Colors.white70),
-                      ),
-                    ],
+                child: ColorFiltered(
+                  colorFilter: _isScreenInverted
+                      ? const ColorFilter.matrix(<double>[
+                          -1.0, 0.0, 0.0, 0.0, 255.0,
+                          0.0, -1.0, 0.0, 0.0, 255.0,
+                          0.0, 0.0, -1.0, 0.0, 255.0,
+                          0.0, 0.0, 0.0, 1.0, 0.0,
+                        ])
+                      : const ColorFilter.matrix(<double>[
+                          1.0, 0.0, 0.0, 0.0, 0.0,
+                          0.0, 1.0, 0.0, 0.0, 0.0,
+                          0.0, 0.0, 1.0, 0.0, 0.0,
+                          0.0, 0.0, 0.0, 1.0, 0.0,
+                        ]),
+                  child: SlmDisplayLcd(
+                    scale: 1.0,
+                    repaintKey: _screenRepaintKey,
+                    onWake: () => setState(() {}),
                   ),
                 ),
               ),
@@ -688,6 +894,7 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
             icon: Icons.keyboard_arrow_up,
             label: 'UP',
             isArmed: isArmed,
+            isDark: isDark,
             onTap: () => _onKeyTapDown(appState, 'Up', () => appState.sendSlmKey('Up')),
           ),
 
@@ -701,6 +908,7 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
                 icon: Icons.keyboard_arrow_left,
                 label: 'LEFT',
                 isArmed: isArmed,
+                isDark: isDark,
                 onTap: () => _onKeyTapDown(appState, 'Left', () => appState.sendSlmKey('Left')),
               ),
               const SizedBox(width: 16),
@@ -709,6 +917,7 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
                 label: 'MENU',
                 isCenterMenu: true,
                 isArmed: isArmed,
+                isDark: isDark,
                 onTap: () => _onKeyTapDown(appState, 'Menu', () async {
                   await appState.sendSlmKey('Menu');
                   _showToast('Menu opened on SLM (Keypad safe-locked).');
@@ -719,6 +928,7 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
                 icon: Icons.keyboard_arrow_right,
                 label: 'RIGHT',
                 isArmed: isArmed,
+                isDark: isDark,
                 onTap: () => _onKeyTapDown(appState, 'Right', () => appState.sendSlmKey('Right')),
               ),
             ],
@@ -731,6 +941,7 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
             icon: Icons.keyboard_arrow_down,
             label: 'DOWN',
             isArmed: isArmed,
+            isDark: isDark,
             onTap: () => _onKeyTapDown(appState, 'Down', () => appState.sendSlmKey('Down')),
           ),
 
@@ -746,14 +957,15 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
                 label: 'STOP',
                 color: isMeasuring || isPaused ? Colors.redAccent : Colors.grey,
                 isArmed: isArmed,
+                isDark: isDark,
                 onTap: () {
                   HapticFeedback.heavyImpact();
                   if (!isArmed) {
                     _showToast('Keypad Locked. Arm keys to control SLM.', color: Colors.amberAccent);
                     return;
                   }
-                  appState.stopMeasurement();
-                  _showToast('SLM: Measurement stopped');
+                  appState.stopMeasurement(context: context);
+                  if (isMeasuring) _showToast('SLM: Measurement stopped');
                 },
               ),
 
@@ -764,6 +976,7 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
                 color: isMeasuring ? Colors.amberAccent : Colors.greenAccent,
                 isArmed: isArmed,
                 isPrimary: true,
+                isDark: isDark,
                 onTap: () {
                   HapticFeedback.mediumImpact();
                   if (!isArmed) {
@@ -787,8 +1000,20 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
     required VoidCallback onTap,
     required bool isArmed,
     bool isCenterMenu = false,
+    bool isDark = true,
   }) {
     final size = isCenterMenu ? 54.0 : 48.0;
+    final bgColor = isCenterMenu
+        ? const Color(0xFF2563EB)
+        : (isDark ? const Color(0xFF1E293B) : Colors.white);
+    final borderColor = isArmed
+        ? (isCenterMenu
+            ? Colors.white38
+            : (isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1)))
+        : (isDark ? Colors.white10 : const Color(0xFFE2E8F0));
+    final iconColor = isArmed
+        ? (isCenterMenu || isDark ? Colors.white : const Color(0xFF1E293B))
+        : (isDark ? Colors.white38 : const Color(0xFF94A3B8));
 
     return GestureDetector(
       onTapDown: (_) => onTap(),
@@ -798,17 +1023,15 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
         width: size,
         height: size,
         decoration: BoxDecoration(
-          color: isCenterMenu ? const Color(0xFF2563EB) : const Color(0xFF1E293B),
+          color: bgColor,
           borderRadius: BorderRadius.circular(isCenterMenu ? 27 : 14),
           border: Border.all(
-            color: isArmed
-                ? (isCenterMenu ? Colors.white38 : const Color(0xFF475569))
-                : Colors.white10,
+            color: borderColor,
             width: 1.5,
           ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.2),
+              color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.06),
               blurRadius: 4,
               offset: const Offset(0, 2),
             ),
@@ -817,7 +1040,7 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
         child: Center(
           child: Icon(
             icon,
-            color: isArmed ? Colors.white : Colors.white38,
+            color: iconColor,
             size: isCenterMenu ? 26 : 28,
           ),
         ),
@@ -832,17 +1055,19 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
     required bool isArmed,
     required VoidCallback onTap,
     bool isPrimary = false,
+    bool isDark = true,
   }) {
+    final unArmedColor = isDark ? Colors.grey : const Color(0xFF94A3B8);
     return GestureDetector(
       onTap: onTap,
       child: Container(
         width: 110,
         padding: const EdgeInsets.symmetric(vertical: 10),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: isArmed ? 0.22 : 0.08),
+          color: color.withValues(alpha: isArmed ? (isDark ? 0.22 : 0.15) : (isDark ? 0.08 : 0.05)),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: color.withValues(alpha: isArmed ? 0.8 : 0.3),
+            color: color.withValues(alpha: isArmed ? 0.8 : (isDark ? 0.3 : 0.4)),
             width: 1.5,
           ),
           boxShadow: isPrimary && isArmed
@@ -854,14 +1079,14 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: isArmed ? color : Colors.grey, size: 20),
+            Icon(icon, color: isArmed ? color : unArmedColor, size: 20),
             const SizedBox(width: 6),
             Text(
               label,
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
-                color: isArmed ? color : Colors.grey,
+                color: isArmed ? color : unArmedColor,
                 letterSpacing: 0.8,
               ),
             ),
@@ -894,59 +1119,122 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
           BoxShadow(color: Colors.black12, blurRadius: 6, offset: Offset(0, 2)),
         ],
       ),
-      child: Row(
-        children: [
-          // 1. Screenshot Button (PNG)
-          Expanded(
-            child: FilledButton.icon(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // 1. Screenshot Button (PNG) (Compact Width)
+            FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
                 foregroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
-              icon: const Icon(Icons.camera_alt, size: 17),
-              label: const Text('Screenshot', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+              icon: const Icon(Icons.camera_alt, size: 15),
+              label: const Text('Screenshot', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
               onPressed: () => _captureScreenshot(appState),
             ),
-          ),
 
-          const SizedBox(width: 8),
+            const SizedBox(width: 6),
 
-          // 2. Video Record Button (MP4)
-          Expanded(
-            child: FilledButton.icon(
+            // 2. Video Record Button (MP4) (Compact Width)
+            FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: _isRecordingVideo ? Colors.redAccent : accent,
                 foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
               icon: Icon(
                 _isRecordingVideo ? Icons.stop_circle : Icons.videocam,
-                size: 18,
+                size: 16,
               ),
               label: Text(
                 _isRecordingVideo
                     ? 'REC ${_elapsedRecordSeconds.toString().padLeft(2, "0")}s'
                     : (_isEncoding ? 'Encoding...' : 'Record MP4'),
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
               ),
               onPressed: _isEncoding ? null : () => _toggleVideoRecording(appState),
             ),
-          ),
 
-          const SizedBox(width: 8),
+            const SizedBox(width: 8),
 
-          // 3. Media Settings Quick Button
-          IconButton(
-            icon: const Icon(Icons.tune, size: 20),
-            tooltip: 'Media Recording Options',
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            onPressed: () => showMediaRecordingSettingsDialog(context),
-          ),
-        ],
+            // Screen On Button (Physical Display Wake Only)
+            IconButton(
+              icon: const Icon(Icons.wb_sunny_outlined, size: 18, color: Colors.amberAccent),
+              tooltip: 'Screen On: Turn on SLM Display',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+              onPressed: (appState.isConnected || appState.isDemo)
+                  ? () => _handlePhysicalScreenOn(context, appState)
+                  : null,
+            ),
+
+            // Screen Off Button (Physical Display Sleep)
+            IconButton(
+              icon: const Icon(Icons.nights_stay_outlined, size: 18, color: Colors.indigoAccent),
+              tooltip: 'Screen Off: Turn off SLM Display',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+              onPressed: (appState.isConnected || appState.isDemo)
+                  ? () => _handlePhysicalScreenOff(context, appState)
+                  : null,
+            ),
+
+            // 3. Wake / Identify Button (Find SLM - Flashes LED Ring)
+            IconButton(
+              icon: const Icon(Icons.flash_on, size: 18, color: Colors.amberAccent),
+              tooltip: 'Wake Screen & Identify Front LED',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+              onPressed: appState.isConnected
+                  ? () async {
+                      await appState.identifyDevice();
+                      _showToast('SLM: Wake & Identify command sent', icon: Icons.check_circle_outline, color: Colors.greenAccent);
+                    }
+                  : null,
+            ),
+
+            // 4. Check Screen Status Diagnostic Button
+            IconButton(
+              icon: const Icon(Icons.troubleshoot, size: 18, color: HbkgColors.blueSecondary),
+              tooltip: 'Check Screen Status & Diagnostics',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+              onPressed: () => _showScreenDiagnosticDialog(context, appState),
+            ),
+
+            // 5. Refresh Screen Frame Button
+            IconButton(
+              icon: const Icon(Icons.refresh, size: 18, color: Colors.white70),
+              tooltip: 'Refresh Screen Frame',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+              onPressed: appState.isConnected
+                  ? () async {
+                      await appState.webXiClient.fetchDisplayImage();
+                      _showToast('Screen frame refreshed', icon: Icons.refresh, color: Colors.cyanAccent);
+                    }
+                  : null,
+            ),
+
+            // 6. Media Settings Quick Button
+            IconButton(
+              icon: const Icon(Icons.tune, size: 18),
+              tooltip: 'Media Recording Options',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+              onPressed: () => showMediaRecordingSettingsDialog(context),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1074,6 +1362,22 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
                 },
               ),
 
+              // Item 4: SLM About Data & Hardware Coordinates
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const CircleAvatar(
+                  backgroundColor: HbkgColors.blueSecondary,
+                  child: Icon(Icons.info_outline, color: Colors.white, size: 18),
+                ),
+                title: const Text('SLM About Data & Hardware Info', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                subtitle: const Text('View transducer, calibration, serial & hardware GPS', style: TextStyle(fontSize: 11)),
+                trailing: const Icon(Icons.arrow_forward_ios, size: 14),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  SlmAboutDataDialog.show(context);
+                },
+              ),
+
               const SizedBox(height: 12),
               OutlinedButton(
                 onPressed: () => Navigator.pop(sheetCtx),
@@ -1153,6 +1457,88 @@ class _MobileSlmConsoleViewState extends State<MobileSlmConsoleView> with Single
             Text(label, style: TextStyle(fontSize: 12, fontWeight: isActive ? FontWeight.bold : FontWeight.normal, color: isActive ? Colors.white : color)),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _handlePhysicalScreenOn(BuildContext context, AppState appState) async {
+    final res = await appState.requestPhysicalScreenOn();
+    if (mounted) {
+      if (appState.isDemo) {
+        _showToast(res.message, icon: Icons.wb_sunny_outlined, color: Colors.amberAccent);
+      } else {
+        await SlmDisplayControlDialog.show(
+          context,
+          action: DisplayAction.screenOn,
+          initialResult: res,
+        );
+      }
+    }
+  }
+
+  Future<void> _handlePhysicalScreenOff(BuildContext context, AppState appState) async {
+    final res = await appState.requestPhysicalScreenOff();
+    if (mounted) {
+      if (appState.isDemo) {
+        _showToast(res.message, icon: Icons.nights_stay_outlined, color: Colors.indigoAccent);
+      } else {
+        await SlmDisplayControlDialog.show(
+          context,
+          action: DisplayAction.screenOff,
+          initialResult: res,
+        );
+      }
+    }
+  }
+
+  Future<void> _showScreenDiagnosticDialog(BuildContext context, AppState appState) async {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.troubleshoot, color: HbkgColors.blueSecondary),
+            SizedBox(width: 8),
+            Text('SLM Screen Diagnostic', style: TextStyle(fontSize: 16)),
+          ],
+        ),
+        content: FutureBuilder(
+          future: appState.checkSlmScreenStatus(),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const SizedBox(
+                height: 100,
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+            final diag = snapshot.data;
+            if (diag == null) {
+              return const Text('Diagnostic check failed. Instrument unreachable.');
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Display Service: ${diag.isAvailable ? "Active" : "Unavailable"}'),
+                const SizedBox(height: 6),
+                Text('Screen Power: ${diag.isAwakeAndActive ? "Awake & Live" : "Standby / Sleeping"}'),
+                const SizedBox(height: 6),
+                Text('Stream Rate: ${diag.fps.toStringAsFixed(1)} FPS'),
+                const SizedBox(height: 8),
+                Text(
+                  diag.message,
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ],
+            );
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
       ),
     );
   }

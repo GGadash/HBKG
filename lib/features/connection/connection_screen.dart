@@ -6,6 +6,8 @@ import '../../core/app_state.dart';
 import '../../core/constants/app_constants.dart';
 import '../../theme/hbkg_style.dart';
 import 'widgets/mobile_connection_view.dart';
+import 'widgets/ble_connection_card.dart';
+import 'widgets/slm_wifi_provisioning_card.dart';
 
 class ConnectionScreen extends StatefulWidget {
   const ConnectionScreen({super.key});
@@ -355,6 +357,16 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
 
             const SizedBox(height: 16),
 
+            // Bluetooth LE Discovery & Connection Card
+            const BleConnectionCard(isCompact: false),
+
+            const SizedBox(height: 16),
+
+            // SLM Wi-Fi Provisioning & Network Setup Card
+            const SlmWifiProvisioningCard(isCompact: false),
+
+            const SizedBox(height: 16),
+
             // Manual IP Connection Card
             Card(
               child: Padding(
@@ -533,13 +545,15 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
                           style: TextStyle(fontSize: 12, height: 1.45),
                         ),
                         SizedBox(height: 12),
-                        Text('2. Physical Connections:',
+                        Text('2. Wi-Fi & Physical Connection Modes:',
                             style: TextStyle(fontWeight: FontWeight.bold, color: HbkgColors.greenLive)),
                         SizedBox(height: 4),
                         Text(
-                          '• USB-C Ethernet (Windows): Connect via USB-C cable. Windows assigns a virtual RNDIS adapter, typically 192.168.137.178.\n'
-                          '• Wi-Fi Hotspot: Connect directly to the instrument Wi-Fi network (default gateway typically 192.168.1.1).\n'
-                          '• Infrastructure LAN/WLAN: Connect both instrument and PC to the same office/lab router.',
+                          'HBKG can connect to your sound level meter via 3 supported Wi-Fi topologies or USB-C:\n'
+                          '1. SLM Wi-Fi Hotspot (AP Mode): Connect Phone/PC directly to the SLM\'s built-in Wi-Fi access point (default IP 192.168.1.1).\n'
+                          '2. Phone / PC Mobile Wi-Fi Hotspot: Connect the SLM to your phone or PC\'s Wi-Fi hotspot (typically 192.168.137.x).\n'
+                          '3. Shared Wi-Fi Network / Router / LAN: Connect both the SLM and Phone/PC into the same external Wi-Fi router, field hotspot, or Ethernet switch.\n'
+                          '• USB-C Ethernet (Direct Cable): Connect via USB-C cable. Windows assigns a virtual RNDIS adapter (192.168.137.x).',
                           style: TextStyle(fontSize: 12, height: 1.4),
                         ),
                       ],

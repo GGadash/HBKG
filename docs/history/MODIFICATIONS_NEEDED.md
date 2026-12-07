@@ -180,3 +180,125 @@
 - **Non-Destructive Auto-Permit:**
   - Default action: Automatically allow non-destructive / safe operational commands (Start/Pause, Add Marker, read queries) without interrupting the user with repeated confirmation modals.
   - Retain safety interlock only for consequential configuration changes.
+
+---
+
+## 8. Time History / Log, Layout Stability & Measurement Identification (Milestone 11)
+
+### 8.1 4th Navigation Tab: "Time History / Log"
+- **Nomenclature:**
+  - Full Technical Section Title: **"Time History / Log"** (used in documentation, headers, dialogs).
+  - Navigation Tab & Button Label: **"History"** (compact 7 characters, ideal for mobile bottom navigation).
+- **Navigation Hierarchy:**
+  - Placed strictly as the **4th tab** across both desktop NavigationRail and mobile bottom bar:
+    1. Dashboard
+    2. SLM Screen
+    3. Frequency Analysis (1/3-Octave)
+    4. **History** (Time History / Log)
+    5. Connection (or Files)
+    6. More (for remaining secondary screens)
+  - Mobile bottom navigation bar updated to accommodate all first 5 tabs + More (total 6 buttons) with narrower padding and scaled labels to prevent viewport overflow.
+
+### 8.2 Dual Logging Architecture
+- **Mode 1: SLM Hardware Logging (Direct Instrument Profile)**:
+  - Streams or reads log points directly from the physical B&K 2255 via Web-XI (`/WebXi/Applications/SLM/Sequences/SLM/Logging/`).
+  - **Hardware Gating & Gating Feedback**: If SLM logging is disabled in the active measurement setup template (`ControlLoggingMode == 0` or missing feature), the button is visually grayed out. Tapping it shows an informational warning: *"Instrument logging is disabled in current template. Please enable logging on the SLM or use App Logging."* The app then automatically defaults to Mode 2.
+- **Mode 2: App-Side Real-Time Logging (Local Rolling Buffer)**:
+  - Continuously samples and stores short-term Leq ($L_{\text{Aeq},t}$, $L_{\text{Ceq},t}$, $L_{\text{Zeq},t}$) and instantaneous levels ($L_{\text{AF}}$, $L_{\text{AS}}$, $L_{\text{CF}}$, $L_{\text{ZF}}$).
+  - Allows multi-parameter selection (e.g., plot $L_{\text{AF}}$ and $L_{\text{Aeq},t}$ simultaneously).
+  - Memory Safeguards: Bounded in-memory rolling buffer (default 30 minutes) with optional disk logging for continuous unattended sessions to prevent memory leaks/overuse.
+
+### 8.3 Time History Controls, Resolution & Summary
+- **Weighting & Time Selectors**:
+  - Frequency weighting checkboxes: **A, C, Z**.
+  - Time weighting / mode selectors: **Fast (F), Slow (S), Impulse (I)**.
+  - Interval / resolution selector: **100ms / 125ms** (Fast logging interval), **250ms, 500ms, 1s (default), 2s, 5s, 10s, 30s, 1 min**.
+  - Horizontal viewport zoom spans: **1 min, 5 min, 15 min, 1 hour, Full measurement**.
+- **Acoustic Summary Panel & Reference Line**:
+  - Live summary statistics box: Cumulative $L_{\text{eq}}$, $L_{\text{max}}$, $L_{\text{min}}$, $L_{\text{peak}}$.
+  - Horizontal reference line for cumulative $L_{\text{Aeq}}$ rendered across the time plot.
+
+### 8.4 Marker Integration in Time History
+- Prominent, enlarged acoustic event marker buttons (M1, M2, M3, Exclude) directly on this screen.
+- Visual marker duration bars/ribbons drawn along the time axis matching marker colors (Yellow M1, Green M2, Cyan M3, Red Exclude).
+- Configurable ribbon placement via settings: below timeline or above plot area.
+
+### 8.5 Measurement Identification & File Naming Rules
+- **UI Display Labels**:
+  - Format: `2255-SN 01 (YYYY-MM-DD)` (e.g. `2255-100868 #18 (2026-11-13)`).
+  - Date is appended after the measurement number across all UI display badges (Dashboard, SLM Console, Frequency, Markers, Files list, Export targets).
+- **Physical Disk / Export File Naming (Strict Negative Constraint)**:
+  - NEVER use arbitrary synthetic concatenated names like `SLM-SN_2026-11-12_01_textdescriptior.bkc`.
+  - Maintain clean, standard Brüel & Kjær file naming (`YYYY_MM_DD_HH_MM_SS.total.bkc`, `ProjectName.enp`, `Measurement_01.bkc`).
+
+### 8.6 Frequency Tab Graph Height Stabilization
+- **Fixed-Height Container**: Reserve a constant vertical height for readout info cards above the 1/3-octave bar chart to eliminate all layout jitter when tones are detected or bands selected.
+- **Selectable Readout Layout in Frequency Settings**:
+  - **Two-Column (Side-by-Side)**: Manual inspection card left, Auto tone card right.
+  - **Two-Row (Stacked)**: Compact stacked horizontal strips.
+
+### 8.7 SLM Files Screen Default Collapsed Folders
+- In `device_files_screen.dart` and `mobile_device_files_view.dart`, all date group folders (including today / last day) start **collapsed by default** (`initiallyExpanded: false`).
+- Retain quick "Expand All" / "Collapse All" actions in the toolbar.
+
+### 8.8 Mobile Dashboard Marker Controls
+- Add the `Auto Push (ON/OFF)` toggle switch and manual `Push to SLM` action button to `MobileDashboardView` (`_buildAcousticMarkersSection`), matching the desktop and mobile SLM screen experiences.
+
+---
+
+## 9. Advanced Time History Controls, Custom Trace Styling & Log Archive Engine
+
+### 9.1 Reordered Ergonomic Screen Hierarchy
+- **Header Toolbar**: Title, Mode picker (SLM Hardware vs. App Real-Time), Transport buttons (**Start**, **Pause**, **Stop**, **Clear**), "Saved Logs" archive button, and **⚙ History Settings** button.
+- **Noise Value Bar (Summary Statistics)**: Relocated above the plot and above the controls bar ($L_{\text{Aeq}}$, $L_{\text{Aeq},t}$, $L_{\text{AFmax}}$, $L_{\text{AFmin}}$, $L_{\text{Cpeak}}$).
+- **Controls Bar**: Weighting checkboxes (A, C, Z), Time Selection (Fast, Slow, Impulse), Trace toggles (`LAeq,t (Interval Avg)`, `LAF`/`LAS`/`LAI`, `LCpeak`), `Log Interval` dropdown, Span dropdown.
+- **Main Plot Card**:
+  - Embedded toolbar with **dB Scale** (`Default` [10–90 dB] | `Extended` [0–150 dB] | `Auto` [10 dB steps]) and **`[📷 Save Plot ▾]`** action.
+  - Clip indicators (`▲ CLIP >90 dB` / `▲ CLIP >150 dB`) with top clamp.
+  - Zero-jitter fixed-time bucket waveform rendering and timeline marker ribbons.
+- **Add Marker Bar**: Positioned directly beneath the plot card.
+
+### 9.2 Session Transport & Clear Protocol
+- **Default State**: Idle / stopped by default upon entering screen; plot displays clean standby instructions until user taps Start.
+- **Start**: Initializes session and begins recording data points into buffer.
+- **Pause / Resume**: Temporarily halts incoming point accumulation while preserving active buffer and view.
+- **Stop**: Finalizes logging session, freezes plot, and auto-saves to disk.
+- **Clear Session**: Single unified action with safety prompt: **"Save & Clear"** (default) vs. **"Discard"**.
+- **Dual Timestamps**: Every `TimeHistoryPoint` records both `deviceTimestamp` (PC/phone local clock) and `slmTimestamp` (physical instrument clock from Web-XI stream).
+
+### 9.3 Zero-Jitter Downsampling & Viewport Scaling
+- **Fixed-Time Decimation**: Eliminates waveform jitter/oscillation by binning samples into fixed absolute time slots ($\lfloor t / \Delta t \rfloor$) instead of variable modulo decimation.
+- **Proportional Span Fill**: Fixed spans ($30\text{m}$, $1\text{h}$) maintain full-window X-axes and fill proportionally (e.g. 15 minutes on a 1-hour span fills the first $25\%$).
+- **"Auto" Span**: Starts at 1 minute, expanding by 1 minute increments ($\lceil t / 60 \rceil \times 60$) as elapsed time grows.
+
+### 9.4 Vertical dB Scale Engine (Default | Extended | Auto)
+- **`Default` (10 to 90 dB)**: $y_{\min} = 10, y_{\max} = 90$. Shows `▲ CLIP (>90 dB)` badge and red limit line when exceeded.
+- **`Extended` (0 to 150 dB)**: $y_{\min} = 0, y_{\max} = 150$. Shows `▲ CLIP (>150 dB)` alert badge for high peaks.
+- **`Auto`**: Starts at 20 to 80 dB baseline. Expands and contracts dynamically in discrete **10 dB steps** based on visible window.
+
+### 9.5 Pause Behavior Controls & History Settings
+- **Pause Display Modes**:
+  1. `Show Timeline Gap`: Real-time clock continues; plot leaves blank area during pause.
+  2. `Continuous (Exclude Pause Duration)`: Timer freezes during pause; traces continue where left off.
+- **Pause Break Line**: Optional vertical dashed amber line with `❚❚ PAUSE` tag when continuing.
+- **⚙ History Settings Dialog**:
+  - Configures and persists all defaults (Weightings, Time Selection, Interval, Span, dB Scale, Ribbon Placement, Auto-save).
+  - Trace Style Customizer for each plotted line:
+    - **Color**: Palette presets + custom color picker.
+    - **Thickness**: 3 levels (Thin: 1.2px, Medium: 2.2px, Thick: 3.5px).
+    - **Style**: Solid, Dashed, Dotted.
+    - **Smoothness**: Normal/Sharp (`isCurved: false`), Smooth (`curveSmoothness: 0.2`), Spline (`curveSmoothness: 0.35`).
+
+### 9.6 Save Plot & Data
+- Compact `[📷 Save Plot ▾]` button in chart toolbar.
+- **Smart PNG Snapshot**: Captures clean report card via `RepaintBoundary` (header info, configuration strip, summary noise levels, chart canvas, and legend).
+- **CSV Data Export**: Full numerical time series with dual timestamps and metadata.
+- **Save Both**: Bundles PNG + CSV into `<defaultWorkingFolder>/history-saved/`.
+- **5-Second Save Notification**: Displays a SnackBar with an "Open Folder" action button upon saving, matching existing app save facilities.
+
+### 9.7 "Saved Logs" Archive Manager & Mode Change Guard
+- Dedicated folder: `<defaultWorkingFolder>/history-saved/` (houses both log data files and plot images).
+- Date-grouped expandable list, multi-selection, "Select All", "Select All in Date", Load into Plot, Export, Delete, and Open Folder.
+- Warning alert dialog when changing logging mode or interval during an active session, auto-archiving the current log and resetting cleanly.
+
+

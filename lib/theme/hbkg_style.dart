@@ -7,6 +7,21 @@ class HbkgColors {
   static const Color darkCard = Color(0xFF1E222B);
   static const Color darkBorder = Color(0xFF2E3442);
 
+  // Light Mode Palette (Sweet-Spot Surface & Borders)
+  static const Color lightBackground = Color(0xFFF8FAFC); // Slate-50 Crisp Off-White
+  static const Color lightSurface = Color(0xFFF1F5F9); // Slate-100 Container Surface
+  static const Color lightCard = Colors.white;
+  static const Color lightBorder = Color(0xFFE2E8F0);
+
+  // Peak Octave Band Highlight Colors (2.0px Fixed Border)
+  static const Color peakBorderDark = Color(0xFFFDF2F8); // Pure white with subtle hint of pink (Fuchsia-50)
+  static const Color peakBorderLight = Color(0xFF3B0728); // Deep near-black with dark pink/purple undertone
+  static Color adaptivePeakBorder(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? peakBorderDark : peakBorderLight;
+
+  // Fixed 1.0px Yellow Acoustic Inversion Border
+  static const Color inversionBorder = Colors.yellowAccent;
+
   // Status and Acoustic Accents
   static const Color greenLive = Color(0xFF00E676);
   static const Color greenDark = Color(0xFF00B050);

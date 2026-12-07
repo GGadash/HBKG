@@ -307,7 +307,7 @@ Future<void> showMediaRecordingSettingsDialog(BuildContext context) async {
                           style: const ButtonStyle(visualDensity: VisualDensity.compact),
                           segments: const [
                             ButtonSegment(value: 'CRF', label: Text('CRF (Rate Factor)')),
-                            ButtonSegment(value: 'CQ', label: Text('CQ (Quantizer)')),
+                            ButtonSegment(value: 'CQ', label: Text('CP / CQ (Quantizer)')),
                           ],
                           selected: {rateControl},
                           onSelectionChanged: (set) {
@@ -322,16 +322,16 @@ Future<void> showMediaRecordingSettingsDialog(BuildContext context) async {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text('High Quality (14)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
+                          const Text('High Quality (8)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
                           Text('CRF: ${crf.toInt()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                           const Text('Low Quality (30)', style: TextStyle(fontSize: 10, color: HbkgColors.amberWarning)),
                         ],
                       ),
                       Slider(
-                        value: crf,
-                        min: 14.0,
+                        value: crf.clamp(8.0, 30.0),
+                        min: 8.0,
                         max: 30.0,
-                        divisions: 16,
+                        divisions: 22,
                         label: 'CRF ${crf.toInt()}',
                         onChanged: (val) => setDialogState(() => crf = val),
                       ),
@@ -339,17 +339,17 @@ Future<void> showMediaRecordingSettingsDialog(BuildContext context) async {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text('High Quality (10)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
-                          Text('CQ: ${cq.toInt()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          const Text('High Quality (4)', style: TextStyle(fontSize: 10, color: HbkgColors.greenLive)),
+                          Text('CP / CQ: ${cq.toInt()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                           const Text('Low Quality (40)', style: TextStyle(fontSize: 10, color: HbkgColors.amberWarning)),
                         ],
                       ),
                       Slider(
-                        value: cq,
-                        min: 10.0,
+                        value: cq.clamp(4.0, 40.0),
+                        min: 4.0,
                         max: 40.0,
-                        divisions: 30,
-                        label: 'CQ ${cq.toInt()}',
+                        divisions: 36,
+                        label: 'CP ${cq.toInt()}',
                         onChanged: (val) => setDialogState(() => cq = val),
                       ),
                     ],

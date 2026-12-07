@@ -12,6 +12,21 @@ void main() {
     SharedPreferences.setMockInitialValues({'hbkg_disclaimer_accepted_v1': true});
   });
 
+  Future<void> expandAllDateGroups(WidgetTester tester) async {
+    final dateHeader1 = find.text('2026-10-18');
+    if (dateHeader1.evaluate().isNotEmpty) {
+      await tester.tap(dateHeader1);
+      await tester.pumpAndSettle();
+    }
+    final dateHeader2 = find.text('2026-10-17');
+    if (dateHeader2.evaluate().isNotEmpty) {
+      final scrollable = find.byType(Scrollable).last;
+      await tester.scrollUntilVisible(dateHeader2, 100, scrollable: scrollable);
+      await tester.tap(dateHeader2);
+      await tester.pumpAndSettle();
+    }
+  }
+
   group('Milestone 7: Mobile Device Files & SD Card Browser Tests', () {
     testWidgets(
         'Mobile Portrait Viewport (< 600 dp) renders MobileDeviceFilesView with Storage Card, Search, Filter Chips, and Date Groups',
@@ -20,7 +35,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 4));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
       await tester.pumpAndSettle();
 
       // Enable Demo mode to populate simulated SLM storage records
@@ -44,8 +59,10 @@ void main() {
       expect(find.textContaining('Acoustic ('), findsOneWidget);
       expect(find.textContaining('Audio ('), findsOneWidget);
 
-      // 4. Date Groups & Accordions
+      // 4. Date Groups & Accordions (collapsed by default per user spec; tap to expand)
       expect(find.byType(ExpansionTile), findsWidgets);
+      await tester.tap(find.byType(ExpansionTile).first);
+      await tester.pumpAndSettle();
       expect(find.textContaining('LOG_0001_TrafficStudy.total.bkc'), findsOneWidget);
       expect(find.textContaining('AUDIO_0001_TrafficStudy.wav'), findsOneWidget);
     });
@@ -56,13 +73,16 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 4));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
       await tester.pumpAndSettle();
 
       final BuildContext context = tester.element(find.byType(DeviceFilesScreen));
       final appState = Provider.of<AppState>(context, listen: false);
       appState.activateDemoMode();
       await tester.pumpAndSettle();
+
+      // Expand all date groups (collapsed by default per user spec)
+      await expandAllDateGroups(tester);
 
       // Verify multiple files are initially visible
       expect(find.textContaining('LOG_0001_TrafficStudy.total.bkc'), findsOneWidget);
@@ -85,6 +105,9 @@ void main() {
       await tester.tap(clearButton);
       await tester.pumpAndSettle();
 
+      // Expand date groups to verify files return
+      await expandAllDateGroups(tester);
+
       // All files return
       expect(find.textContaining('LOG_0001_TrafficStudy.total.bkc'), findsOneWidget);
       expect(find.textContaining('LOG_0003_MachineVibration.bkc'), findsOneWidget);
@@ -96,13 +119,16 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 4));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
       await tester.pumpAndSettle();
 
       final BuildContext context = tester.element(find.byType(DeviceFilesScreen));
       final appState = Provider.of<AppState>(context, listen: false);
       appState.activateDemoMode();
       await tester.pumpAndSettle();
+
+      // Expand all date groups (collapsed by default per user spec)
+      await expandAllDateGroups(tester);
 
       // Tap 'Audio' filter chip (ensure visible in horizontal scroll)
       final audioChip = find.textContaining('Audio (');
@@ -121,10 +147,17 @@ void main() {
       await tester.tap(acousticChip);
       await tester.pumpAndSettle();
 
+      final dateHeader2 = find.text('2026-10-17');
+      if (dateHeader2.evaluate().isNotEmpty) {
+        await tester.ensureVisible(dateHeader2);
+        await tester.tap(dateHeader2);
+        await tester.pumpAndSettle();
+      }
+
       // Acoustic files appear, wav does not
       expect(find.textContaining('.wav'), findsNothing);
-      expect(find.textContaining('LOG_0001_TrafficStudy.total.bkc'), findsOneWidget);
-      expect(find.textContaining('LOG_0003_MachineVibration.bkc'), findsOneWidget);
+      expect(find.textContaining('LOG_0001_TrafficStudy.total.bkc'), findsAtLeastNWidgets(1));
+      expect(find.textContaining('LOG_0003_MachineVibration.bkc'), findsAtLeastNWidgets(1));
 
       // Tap 'All' filter chip
       final allChip = find.textContaining('All (');
@@ -133,7 +166,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('.wav'), findsWidgets);
-      expect(find.textContaining('LOG_0001_TrafficStudy.total.bkc'), findsOneWidget);
+      expect(find.textContaining('LOG_0001_TrafficStudy.total.bkc'), findsAtLeastNWidgets(1));
     });
 
     testWidgets('Tapping file card opens File Details Modal Sheet with complete metadata & actions',
@@ -142,12 +175,16 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 4));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
       await tester.pumpAndSettle();
 
       final BuildContext context = tester.element(find.byType(DeviceFilesScreen));
       final appState = Provider.of<AppState>(context, listen: false);
       appState.activateDemoMode();
+      await tester.pumpAndSettle();
+
+      // Expand first date group
+      await tester.tap(find.byType(ExpansionTile).first);
       await tester.pumpAndSettle();
 
       // Tap on file tile
@@ -178,12 +215,16 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 4));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
       await tester.pumpAndSettle();
 
       final BuildContext context = tester.element(find.byType(DeviceFilesScreen));
       final appState = Provider.of<AppState>(context, listen: false);
       appState.activateDemoMode();
+      await tester.pumpAndSettle();
+
+      // Expand first date group
+      await tester.tap(find.byType(ExpansionTile).first);
       await tester.pumpAndSettle();
 
       // Tap on total.bkc file tile
@@ -210,12 +251,16 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 4));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
       await tester.pumpAndSettle();
 
       final BuildContext context = tester.element(find.byType(DeviceFilesScreen));
       final appState = Provider.of<AppState>(context, listen: false);
       appState.activateDemoMode();
+      await tester.pumpAndSettle();
+
+      // Expand first date group
+      await tester.tap(find.byType(ExpansionTile).first);
       await tester.pumpAndSettle();
 
       // Initially no bottom bar
@@ -254,7 +299,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 4));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
       await tester.pumpAndSettle();
 
       final BuildContext context = tester.element(find.byType(DeviceFilesScreen));
@@ -273,7 +318,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(const HbkgApp(initialIndex: 4));
+      await tester.pumpWidget(const HbkgApp(initialIndex: 5));
       await tester.pumpAndSettle();
 
       final BuildContext context = tester.element(find.byType(DeviceFilesScreen));

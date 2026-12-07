@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 import '../../../core/app_state.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../theme/hbkg_style.dart';
+import 'ble_connection_card.dart';
+import 'slm_wifi_provisioning_card.dart';
 
 /// Touch-optimized Mobile Connection and Field Discovery View
 /// Designed for field acousticians using Android & iOS phones/tablets.
@@ -70,6 +72,16 @@ class _MobileConnectionViewState extends State<MobileConnectionView> {
 
             // 5. Touch-Friendly Manual IP & Connect Section
             _buildManualConnectCard(context, appState),
+
+            const SizedBox(height: 14),
+
+            // 5B. Bluetooth LE Discovery & Device Connection
+            const BleConnectionCard(isCompact: true),
+
+            const SizedBox(height: 14),
+
+            // 5C. SLM Wi-Fi Provisioning & Network Setup
+            const SlmWifiProvisioningCard(isCompact: true),
 
             const SizedBox(height: 14),
 
@@ -571,7 +583,7 @@ class _MobileConnectionViewState extends State<MobileConnectionView> {
         ButtonSegment<int>(
           value: 1,
           icon: Icon(Icons.router_outlined, size: 18),
-          label: Text('Hotspot / Field LAN', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+          label: Text('Hotspot / LAN (Wi-Fi)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
         ),
       ],
       selected: {_selectedModeIndex},
@@ -730,8 +742,11 @@ class _MobileConnectionViewState extends State<MobileConnectionView> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Connect SLM to your phone\'s Personal Hotspot or an existing field/office router subnet (192.168.137.x or 192.168.0.x).',
-              style: TextStyle(fontSize: 11.5, color: HbkgColors.adaptiveTextSecondary(context)),
+              'HBKG can connect to your sound level meter via 3 supported Wi-Fi options:\n'
+              '• SLM Wi-Fi Hotspot (AP Mode): Connect phone directly to SLM Access Point (192.168.1.1).\n'
+              '• Phone Wi-Fi Hotspot: Connect SLM to phone\'s Personal Hotspot (192.168.137.x).\n'
+              '• Shared Wi-Fi Network / Field Router: Connect both phone and SLM to an external Wi-Fi router or switch.',
+              style: TextStyle(fontSize: 11.5, color: HbkgColors.adaptiveTextSecondary(context), height: 1.35),
             ),
             const SizedBox(height: 12),
 
