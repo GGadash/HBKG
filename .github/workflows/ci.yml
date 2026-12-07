@@ -50,9 +50,6 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Install Linux system libraries (FFmpeg & SQLite)
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg libsqlite3-dev
-
       - name: Install dependencies
         run: flutter pub get
 
@@ -78,9 +75,6 @@ jobs:
         with:
           channel: stable
           cache: true
-
-      - name: Install Linux system libraries (FFmpeg & SQLite)
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg libsqlite3-dev
 
       - name: Install dependencies
         run: flutter pub get
