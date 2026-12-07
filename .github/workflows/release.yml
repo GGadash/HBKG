@@ -91,7 +91,7 @@ jobs:
           storePassword=$ANDROID_KEYSTORE_PASSWORD
           keyPassword=$ANDROID_KEY_PASSWORD
           keyAlias=$ANDROID_KEY_ALIAS
-          storeFile=../hbkg-release-key.jks
+          storeFile=hbkg-release-key.jks
           EOF
           else
             echo "No ANDROID_KEYSTORE_BASE64 secret configured; using fallback debug signing."
